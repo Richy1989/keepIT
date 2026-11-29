@@ -57,6 +57,7 @@
       { "name": "React", "role": "User interface", "license": "MIT", "url": "https://react.dev" },
       { "name": "React Router", "role": "Navigation", "license": "MIT", "url": "https://reactrouter.com" },
       { "name": "TanStack Query", "role": "Data fetching and caching", "license": "MIT", "url": "https://tanstack.com/query" },
+      { "name": "dnd kit", "role": "Dragging notes into order", "license": "MIT", "url": "https://dndkit.com" },
       { "name": "react-markdown and remark", "role": "Markdown rendering", "license": "MIT", "url": "https://github.com/remarkjs/react-markdown" },
       { "name": "SignalR JavaScript client", "role": "Live sync", "license": "MIT", "url": "https://github.com/dotnet/aspnetcore" },
       { "name": "openapi-fetch", "role": "Typed API client", "license": "MIT", "url": "https://openapi-ts.dev" },

@@ -850,6 +850,51 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/notes/{id}/position": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MoveNoteDto"];
+                    "text/json": components["schemas"]["MoveNoteDto"];
+                    "application/*+json": components["schemas"]["MoveNoteDto"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["NoteDto"];
+                        "application/json": components["schemas"]["NoteDto"];
+                        "text/json": components["schemas"]["NoteDto"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/notes/{id}/reminder": {
         parameters: {
             query?: never;
@@ -2155,6 +2200,12 @@ export interface components {
         MetaDto: {
             version: string;
         };
+        MoveNoteDto: {
+            /** Format: uuid */
+            afterNoteId?: null | string;
+            /** Format: uuid */
+            beforeNoteId?: null | string;
+        };
         NoteCollaboratorDto: {
             /** Format: uuid */
             userId: string;
@@ -2173,6 +2224,7 @@ export interface components {
             isPinned: boolean;
             isArchived: boolean;
             isTrashed: boolean;
+            sortKey?: null | string;
             /** Format: date-time */
             remindAtUtc?: null | string;
             reminderRecurrence: null | components["schemas"]["ReminderRecurrence"];
@@ -2386,6 +2438,7 @@ export interface components {
             id?: null | string;
             globalAccentColor: string;
             theme: string;
+            noteOrder?: null | string;
         };
     };
     responses: never;

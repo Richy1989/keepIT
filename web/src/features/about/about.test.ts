@@ -49,6 +49,7 @@ const WEB_PACKAGES: Record<string, string | NotCredited> = {
   'react-dom': 'React',
   'react-router-dom': 'React Router',
   '@tanstack/react-query': 'TanStack Query',
+  '@dnd-kit/core': 'dnd kit',
   'react-markdown': 'react-markdown and remark',
   'remark-gfm': 'react-markdown and remark',
   'remark-breaks': 'react-markdown and remark',

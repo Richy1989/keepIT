@@ -6,7 +6,16 @@ import {
 } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { LISTS_KEY } from '../lists/queries';
+import { SETTINGS_KEY, useUpdateSettings, useUserSettings } from '../settings/queries';
 import { mergeChecklist } from './checklistMerge';
+import {
+  asNoteOrder,
+  predictSortKey,
+  sortNotesFor,
+  topSortKey,
+  type Neighbours,
+  type NoteOrder,
+} from './noteOrder';
 import type {
   CreateNoteDto,
   NoteDto,
@@ -14,6 +23,7 @@ import type {
   NoteStateDto,
   SetNoteReminderDto,
   UpdateNoteDto,
+  UserSettingsDto,
 } from '../../api/types';
 
 /** Which slice of notes the grid is showing. */
@@ -31,18 +41,9 @@ export const NOTES_KEY = 'notes';
 export const notesQueryKey = (f: NotesFilter) =>
   [NOTES_KEY, f.view, [...f.listIds].sort()] as const;
 
-/**
- * The sort comparator for a view — matches the server ordering: the reminders view is soonest-due
- * first (pins ignored); everything else is pinned first, then most recently updated.
- */
-function sortNotesFor(view: NotesView): (a: NoteDto, b: NoteDto) => number {
-  if (view === 'reminders') {
-    return (a, b) => (a.remindAtUtc ?? '').localeCompare(b.remindAtUtc ?? '');
-  }
-  return (a, b) => {
-    if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
-    return b.updatedAtUtc.localeCompare(a.updatedAtUtc);
-  };
+/** The caller's note order as the settings cache holds it (latest first until it has loaded). */
+function cachedNoteOrder(qc: QueryClient): NoteOrder {
+  return asNoteOrder(qc.getQueryData<UserSettingsDto>([SETTINGS_KEY])?.noteOrder);
 }
 
 /** Whether a note belongs in a cache identified by (view, listIds). Drives optimistic placement. */
@@ -70,7 +71,7 @@ function reconcileNote(qc: QueryClient, noteId: string, patched: NoteDto | null)
     const listIds = (key[2] as string[]) ?? [];
     let next = data.filter((n) => n.id !== noteId);
     if (patched && belongsToView(patched, view, listIds)) {
-      next = [...next, patched].sort(sortNotesFor(view));
+      next = [...next, patched].sort(sortNotesFor(view, cachedNoteOrder(qc)));
     }
     qc.setQueryData(key, next);
   }
@@ -155,6 +156,8 @@ export function useCreateNote() {
         isPinned: false,
         isArchived: false,
         isTrashed: false,
+        // On top of the custom order, where the server will put it.
+        sortKey: topSortKey(qc.getQueriesData<NoteDto[]>({ queryKey: [NOTES_KEY] }).flatMap(([, d]) => d ?? [])),
         remindAtUtc: null,
         reminderRecurrence: null,
         reminderTimeZone: null,
@@ -267,6 +270,63 @@ export function useSetNoteState() {
       return { snapshot };
     },
     onError: (_e, _v, ctx) => ctx && restoreNotes(qc, ctx.snapshot),
+    onSettled: () => invalidateAfter(qc),
+  });
+}
+
+/**
+ * The caller's note order (latest first or custom) and a setter. Synced across their devices: it is
+ * a server setting, read from the settings cache and written optimistically; the notes are
+ * refetched afterwards, since turning custom order on gives older notes their place.
+ */
+export function useNoteOrder(): { order: NoteOrder; setOrder: (order: NoteOrder) => void } {
+  const qc = useQueryClient();
+  const settings = useUserSettings(true);
+  const persist = useUpdateSettings();
+  const order = asNoteOrder(settings.data?.noteOrder);
+  const stored = settings.data;
+  return {
+    order,
+    setOrder: (next) => {
+      // The whole DTO goes back, so it has to be the server's copy (see SettingsProvider).
+      if (!stored || next === order) return;
+      persist.mutate(
+        { ...stored, noteOrder: next },
+        { onSettled: () => void qc.invalidateQueries({ queryKey: [NOTES_KEY] }) },
+      );
+    },
+  };
+}
+
+/**
+ * Moves a note in the caller's custom order, between the neighbours it was dropped between (the
+ * notes of its section, as the grid showed them). The card moves at once with the key the server
+ * will most likely make, and back if the move fails; when the key can't be predicted (a neighbour
+ * without one yet) it waits for the server's answer.
+ */
+export function useMoveNote() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, ...neighbours }: { id: string } & Neighbours) => {
+      const { data, error } = await api.PUT('/api/notes/{id}/position', {
+        params: { path: { id } },
+        body: neighbours,
+      });
+      if (error || !data) throw new Error('Failed to move the note.');
+      return data;
+    },
+    onMutate: async ({ id, afterNoteId, beforeNoteId }) => {
+      await qc.cancelQueries({ queryKey: [NOTES_KEY] });
+      const snapshot = snapshotNotes(qc);
+      const current = findCachedNote(qc, id);
+      const after = afterNoteId ? findCachedNote(qc, afterNoteId) : undefined;
+      const before = beforeNoteId ? findCachedNote(qc, beforeNoteId) : undefined;
+      const sortKey = predictSortKey(after, before);
+      if (current && sortKey) reconcileNote(qc, id, { ...current, sortKey });
+      return { snapshot };
+    },
+    onError: (_e, _v, ctx) => ctx && restoreNotes(qc, ctx.snapshot),
+    onSuccess: (moved) => reconcileNote(qc, moved.id, moved),
     onSettled: () => invalidateAfter(qc),
   });
 }

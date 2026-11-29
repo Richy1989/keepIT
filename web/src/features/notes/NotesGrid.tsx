@@ -1,12 +1,27 @@
-import { useMemo, useState } from 'react';
-import { useEmptyTrash, useNotes, type NotesFilter } from './queries';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  closestCenter,
+  DndContext,
+  DragOverlay,
+  MouseSensor,
+  TouchSensor,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragMoveEvent,
+} from '@dnd-kit/core';
+import { useEmptyTrash, useMoveNote, useNoteOrder, useNotes, type NotesFilter } from './queries';
 import { NoteCard } from './NoteCard';
+import { NoteOrderMenu } from './NoteOrderMenu';
+import { dropNeighbours, followsOrder, sortNotesFor, type DropSide } from './noteOrder';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { distributeIntoColumns } from './masonry';
 import { withoutHighlightTags } from './highlight';
 import { useMediaQuery } from '../../lib/useMediaQuery';
 import { BrandMark } from '../../components/BrandMark';
 import { TrashIcon } from '../../components/icons';
+import { cn } from '../../lib/cn';
 import type { NoteDto } from '../../api/types';
 
 /** Filters notes client-side by the search query (title, body, or any checklist item). */
@@ -45,7 +60,21 @@ function EmptyTrashPrompt({ notes }: { notes: NoteDto[] }) {
   );
 }
 
-/** The masonry grid. Splits pinned vs. others in the default active view. */
+/** The two groups a note can be dragged within; a drag never crosses from one to the other. */
+type SectionName = 'pinned' | 'others';
+
+/** A drag in progress: the note being moved, and the card and side it would land on. */
+interface DragState {
+  id: string;
+  overId: string | null;
+  side: DropSide;
+}
+
+/**
+ * The masonry grid. Splits pinned vs. others in the default active view. In the custom order the
+ * cards can be dragged into place (mouse, or a long press on touch) or moved with Alt+Shift+arrow
+ * keys; see features/notes/noteOrder.ts.
+ */
 export function NotesGrid({
   filter,
   search,
@@ -62,11 +91,32 @@ export function NotesGrid({
   const emptyTrash = useEmptyTrash();
   const [confirmEmpty, setConfirmEmpty] = useState(false);
   const columnCount = useColumnCount();
+  const { order, setOrder } = useNoteOrder();
+  const move = useMoveNote();
+  const [drag, setDrag] = useState<DragState | null>(null);
+  const [announcement, setAnnouncement] = useState('');
+  // A pointer drag that ends over the card it started on would also be a click, opening the note.
+  const suppressClick = useRef(false);
+  // A keyboard move can land the card in another column, which remounts it: focus follows it there.
+  const refocus = useRef<string | null>(null);
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
+    // A long press, so a swipe still scrolls the page.
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
+  );
 
+  // Sorted here as well as by the server, so switching the order rearranges the grid at once.
   const notes = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return (data ?? []).filter((n) => matchesSearch(n, q));
-  }, [data, search]);
+    return (data ?? []).filter((n) => matchesSearch(n, q)).sort(sortNotesFor(filter.view, order));
+  }, [data, search, filter.view, order]);
+
+  useEffect(() => {
+    const id = refocus.current;
+    if (!id) return;
+    refocus.current = null;
+    document.querySelector<HTMLElement>(`[data-note-card="${CSS.escape(id)}"] [role="button"]`)?.focus();
+  }, [notes]);
 
   if (isLoading) {
     return (
@@ -102,21 +152,106 @@ export function NotesGrid({
   }
 
   const showSections = filter.view === 'active' && !search;
-  const pinned = showSections ? notes.filter((n) => n.isPinned) : [];
-  const others = showSections ? notes.filter((n) => !n.isPinned) : notes;
+  // The archive has no "Pinned" heading, but a pin still sorts first there, so pinned and other
+  // notes are separate drag groups in every view that follows the order: a note dropped among the
+  // other group would be put back by the sort.
+  const pinned = notes.filter((n) => n.isPinned);
+  const others = notes.filter((n) => !n.isPinned);
+  const sections: Record<SectionName, NoteDto[]> = { pinned, others };
+  const sectionOf = (id: string): SectionName => (pinned.some((n) => n.id === id) ? 'pinned' : 'others');
+  const showOrder = followsOrder(filter.view);
+  const canArrange = showOrder && order === 'custom' && !search;
+  const dragged = drag ? notes.find((n) => n.id === drag.id) : undefined;
 
-  return (
-    <div className="space-y-6">
-      {pinned.length > 0 && (
-        <Section label="Pinned" notes={pinned} columnCount={columnCount} onOpen={onOpen} onOpenList={onOpenList} />
+  /** Sends a move, if it changes anything, and says what happened for screen readers. */
+  const moveTo = (id: string, targetId: string, side: DropSide) => {
+    const list = sections[sectionOf(id)];
+    const neighbours = dropNeighbours(list, id, targetId, side);
+    if (!neighbours) return false;
+    move.mutate({ id, ...neighbours });
+    const target = list.find((n) => n.id === targetId);
+    setAnnouncement(`Moved ${side} ${target?.title || 'an untitled note'}.`);
+    return true;
+  };
+
+  /** Alt+Shift+arrow on a focused card: one place earlier or later in its group. */
+  const moveByKey = (id: string, step: -1 | 1) => {
+    const list = sections[sectionOf(id)];
+    const at = list.findIndex((n) => n.id === id);
+    const target = list[at + step];
+    if (!target) return;
+    refocus.current = id;
+    moveTo(id, target.id, step < 0 ? 'before' : 'after');
+  };
+
+  const onDragMove = ({ active, over }: DragMoveEvent) => {
+    const id = String(active.id);
+    const rect = active.rect.current.translated;
+    let next: DragState = { id, overId: null, side: 'after' };
+    if (over && rect && over.id !== active.id && sectionOf(String(over.id)) === sectionOf(id)) {
+      const side: DropSide = rect.top + rect.height / 2 < over.rect.top + over.rect.height / 2 ? 'before' : 'after';
+      next = { id, overId: String(over.id), side };
+    }
+    // Only a change re-renders: this runs on every pointer move.
+    setDrag((d) => (d && d.overId === next.overId && d.side === next.side ? d : next));
+  };
+
+  const arrange = canArrange
+    ? { drag, onMoveByKey: moveByKey, suppressClick }
+    : undefined;
+
+  const grid = (
+    <>
+      {showSections && pinned.length > 0 && (
+        <Section label="Pinned" notes={pinned} columnCount={columnCount} onOpen={onOpen} onOpenList={onOpenList} arrange={arrange} />
       )}
       <Section
-        label={pinned.length > 0 ? 'Others' : undefined}
-        notes={others}
+        label={showSections && pinned.length > 0 ? 'Others' : undefined}
+        notes={showSections ? others : notes}
         columnCount={columnCount}
         onOpen={onOpen}
         onOpenList={onOpenList}
+        arrange={arrange}
       />
+    </>
+  );
+
+  return (
+    <div className="space-y-6">
+      {showOrder && (
+        <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
+          <NoteOrderMenu order={order} onChange={setOrder} />
+        </div>
+      )}
+      <p aria-live="polite" className="sr-only">
+        {announcement}
+      </p>
+      {canArrange ? (
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragStart={({ active }) => setDrag({ id: String(active.id), overId: null, side: 'after' })}
+          onDragMove={onDragMove}
+          onDragCancel={() => setDrag(null)}
+          onDragEnd={() => {
+            if (drag?.overId) moveTo(drag.id, drag.overId, drag.side);
+            suppressClick.current = true;
+            setTimeout(() => (suppressClick.current = false), 0);
+            setDrag(null);
+          }}
+        >
+          {grid}
+          <DragOverlay dropAnimation={null}>
+            {dragged && (
+              <div className="rotate-[-2deg] scale-[1.03] cursor-grabbing rounded-note elev-overlay">
+                <NoteCard note={dragged} onOpen={() => {}} onOpenList={() => {}} />
+              </div>
+            )}
+          </DragOverlay>
+        </DndContext>
+      ) : (
+        grid
+      )}
       {/* Hidden while searching: "all" would be ambiguous between the matches and the whole trash. */}
       {filter.view === 'trashed' && !search && (
         <div className="flex justify-center pb-4">
@@ -159,12 +294,15 @@ function Section({
   columnCount,
   onOpen,
   onOpenList,
+  arrange,
 }: {
   label?: string;
   notes: NoteDto[];
   columnCount: number;
   onOpen: (note: NoteDto) => void;
   onOpenList: (listId: string) => void;
+  /** Set in the custom order: the cards can be dragged and moved by key. */
+  arrange?: Arrange;
 }) {
   const columns = useMemo(
     () => distributeIntoColumns(notes, columnCount),
@@ -183,13 +321,82 @@ function Section({
           // Columns are positional, so the index is the only stable key available; the cards
           // inside carry note ids, which is what React actually needs to keep them identified.
           <div key={i} className="flex min-w-0 flex-1 flex-col gap-4">
-            {column.map((n) => (
-              <NoteCard key={n.id} note={n} onOpen={onOpen} onOpenList={onOpenList} />
-            ))}
+            {column.map((n) =>
+              arrange ? (
+                <ArrangeableCard key={n.id} noteId={n.id} arrange={arrange}>
+                  <NoteCard note={n} onOpen={onOpen} onOpenList={onOpenList} />
+                </ArrangeableCard>
+              ) : (
+                <NoteCard key={n.id} note={n} onOpen={onOpen} onOpenList={onOpenList} />
+              ),
+            )}
           </div>
         ))}
       </div>
     </section>
+  );
+}
+
+/** What a card needs to take part in arranging. */
+interface Arrange {
+  drag: DragState | null;
+  onMoveByKey: (id: string, step: -1 | 1) => void;
+  suppressClick: { current: boolean };
+}
+
+/**
+ * A card that can be dragged, and dropped on. Only the sensors' listeners are spread, not dnd kit's
+ * attributes: the card inside is already the focusable button, and a second tab stop per note would
+ * double every Tab. The keyboard path is Alt+Shift+arrow instead of dnd kit's Space-to-lift, because
+ * Space on a card opens the note.
+ */
+function ArrangeableCard({
+  noteId,
+  arrange,
+  children,
+}: {
+  noteId: string;
+  arrange: Arrange;
+  children: ReactNode;
+}) {
+  const draggable = useDraggable({ id: noteId });
+  const droppable = useDroppable({ id: noteId });
+  const { drag } = arrange;
+  const indicator = drag && drag.overId === noteId ? drag.side : null;
+
+  return (
+    <div
+      ref={(el) => {
+        draggable.setNodeRef(el);
+        droppable.setNodeRef(el);
+      }}
+      data-note-card={noteId}
+      {...draggable.listeners}
+      onKeyDown={(e) => {
+        if (!e.altKey || !e.shiftKey) return;
+        const step = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : 0;
+        if (!step) return;
+        e.preventDefault();
+        arrange.onMoveByKey(noteId, step);
+      }}
+      onClickCapture={(e) => {
+        if (!arrange.suppressClick.current) return;
+        e.stopPropagation();
+        e.preventDefault();
+      }}
+      className={cn('relative touch-manipulation', drag?.id === noteId && 'opacity-40')}
+    >
+      {children}
+      {indicator && (
+        <div
+          aria-hidden="true"
+          className={cn(
+            'pointer-events-none absolute inset-x-2 h-1 rounded-full bg-accent',
+            indicator === 'before' ? '-top-2.5' : '-bottom-2.5',
+          )}
+        />
+      )}
+    </div>
   );
 }
 
