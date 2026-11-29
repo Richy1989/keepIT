@@ -227,6 +227,13 @@ data class NoteDto(
     val isPinned: Boolean = false,
     val isArchived: Boolean = false,
     val isTrashed: Boolean = false,
+    /**
+     * Where the note sits in the caller's custom order (their own, like the flags above): a
+     * fractional key ([SortKeys]), lowest first, compared by code unit. Null for a note placed
+     * before custom order existed, from a server older than 1.7, and for a note made offline until
+     * [org.hyperstarit.keepitapp.data.offline.applyOp] gives it one.
+     */
+    val sortKey: String? = null,
     /** The caller's reminder on this note (per-user, like the flags above). Null = none set. */
     val remindAtUtc: String? = null,
     /** The reminder's recurrence ([ReminderRecurrences]); null when no reminder is set. */
@@ -362,6 +369,43 @@ data class NoteStateDto(
 
 @Serializable
 data class SetNoteListsDto(val listIds: List<String>)
+
+/**
+ * Moves a note in the caller's custom order (`PUT api/notes/{id}/position`), by naming the notes it
+ * now sits between as the app showed them; neither puts it at the top. Neighbours rather than a key,
+ * so a move queued offline still means "next to that note" when it reaches the server.
+ */
+@Serializable
+data class MoveNoteDto(
+    val afterNoteId: String? = null,
+    val beforeNoteId: String? = null,
+)
+
+/**
+ * The caller's settings (`GET`/`PUT api/settings`). The app reads only [noteOrder]: its theme is
+ * chosen per device ([Appearance]). An update sends [theme] and [globalAccentColor] back as the
+ * server gave them, since the server sets both from every update.
+ */
+@Serializable
+data class UserSettingsDto(
+    val id: String? = null,
+    val globalAccentColor: String = "forest",
+    val theme: String = "dark",
+    /** [NoteOrders]: how the notes are ordered on all the user's devices. Null from a server older than 1.7. */
+    val noteOrder: String? = null,
+)
+
+/** The values of [UserSettingsDto.noteOrder], as the server's `NoteOrders` holds them. */
+object NoteOrders {
+    /** Most recently edited first (pinned notes still on top). The default. */
+    const val UPDATED = "updated"
+
+    /** The user's own arrangement, by [NoteDto.sortKey]. */
+    const val CUSTOM = "custom"
+
+    /** [value] as a known order; anything else, a missing one included, is [UPDATED]. */
+    fun of(value: String?): String = if (value == CUSTOM) CUSTOM else UPDATED
+}
 
 /** The trashed notes to remove, as the user saw them; ones no longer in the trash are skipped. */
 @Serializable

@@ -18,6 +18,12 @@ data class CacheSnapshot(
     val userId: String = "",
     val notes: List<NoteDto> = emptyList(),
     val lists: List<ListDto> = emptyList(),
+    /**
+     * The `noteOrder` setting as the server last gave it ([org.hyperstarit.keepitapp.data.NoteOrders]);
+     * null before it was ever read. In standalone mode the choice lives in the outbox instead
+     * ([PendingOp.SetNoteOrder]), so this stays null there.
+     */
+    val noteOrder: String? = null,
 )
 
 /**

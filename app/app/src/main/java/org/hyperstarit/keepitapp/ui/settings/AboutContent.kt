@@ -51,6 +51,7 @@ object AboutContent {
         Credit("Retrofit and OkHttp", "Networking", "Apache 2.0", "https://square.github.io/retrofit/"),
         Credit("Coil", "Image loading", "Apache 2.0", "https://coil-kt.github.io/coil/"),
         Credit("commonmark-java", "Markdown", "BSD 2-Clause", "https://github.com/commonmark/commonmark-java"),
+        Credit("Reorderable", "Dragging notes into order", "Apache 2.0", "https://github.com/Calvin-LL/Reorderable"),
         Credit("SignalR Java client", "Live sync", "MIT", "https://github.com/dotnet/aspnetcore"),
         Credit("Material Icons", "Icons", "Apache 2.0", "https://fonts.google.com/icons"),
     )

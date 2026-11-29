@@ -155,6 +155,10 @@ dependencies {
     implementation(libs.commonmark.ext.gfm.tables)
     implementation(libs.commonmark.ext.task.list.items)
 
+    // Dragging notes into the custom order (issue #66) in the staggered grid. Compose's own lazy
+    // grids can't reorder by drag; this one does, with auto-scroll at the edges.
+    implementation(libs.reorderable)
+
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

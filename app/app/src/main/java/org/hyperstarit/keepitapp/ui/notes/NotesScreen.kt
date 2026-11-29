@@ -2,6 +2,7 @@ package org.hyperstarit.keepitapp.ui.notes
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
@@ -16,15 +17,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridItemScope
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
@@ -39,12 +43,12 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SyncProblem as SyncProblemIcon
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Star as StarOutline
+import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -94,6 +98,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -103,20 +111,27 @@ import kotlinx.coroutines.launch
 import org.hyperstarit.keepitapp.AppContainer
 import org.hyperstarit.keepitapp.data.ListDto
 import org.hyperstarit.keepitapp.data.NoteDto
-import org.hyperstarit.keepitapp.data.NotesLayout
+import org.hyperstarit.keepitapp.data.NoteOrders
 import org.hyperstarit.keepitapp.data.NoteStateDto
 import org.hyperstarit.keepitapp.data.NotesFilter
+import org.hyperstarit.keepitapp.data.NotesLayout
 import org.hyperstarit.keepitapp.data.NotesView
+import org.hyperstarit.keepitapp.data.ServerFeatures
+import org.hyperstarit.keepitapp.data.ServerVersions
 import org.hyperstarit.keepitapp.data.SessionState
 import org.hyperstarit.keepitapp.data.UserDto
 import org.hyperstarit.keepitapp.data.offline.SyncProblem
 import org.hyperstarit.keepitapp.data.offline.SyncStatus
+import org.hyperstarit.keepitapp.data.offline.followsNoteOrder
 import org.hyperstarit.keepitapp.data.offline.membershipOf
 import org.hyperstarit.keepitapp.ui.auth.UnsyncedSignOutDialog
 import org.hyperstarit.keepitapp.ui.markdown.HighlightMarks
 import org.hyperstarit.keepitapp.ui.settings.ProfilePicture
 import org.hyperstarit.keepitapp.ui.theme.KeepItColors
+import org.hyperstarit.keepitapp.ui.theme.NoteCardShape
 import org.hyperstarit.keepitapp.ui.theme.accentButtonColors
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyStaggeredGridState
 
 /**
  * The phone twin of the web HomePage: a drawer with Notes/Archive/Trash + the user's lists (with
@@ -163,6 +178,16 @@ fun NotesScreen(
     val standalone by container.appMode.standalone.collectAsState()
     val pendingMedia by repo.pendingMediaByNote.collectAsState()
     val notesLayout by container.appearance.notesLayout.collectAsState()
+    val noteOrder by repo.noteOrder.collectAsState()
+    val serverVersion by container.serverFeatures.version.collectAsState()
+    // The custom order is this device's own in standalone mode; with a server it needs 1.7, and
+    // stays out of sight while the server's version is unknown (never synced with it yet).
+    val orderSupported: Boolean? = if (standalone) true else ServerVersions.atLeast(serverVersion, ServerFeatures.NOTE_ORDER)
+    var orderSheetOpen by remember { mutableStateOf(false) }
+    // While a note is being dragged: the grid's notes in the order the drag has made so far, and
+    // the note being dragged. Null otherwise, when the grid shows the repository's order.
+    var arranged by remember { mutableStateOf<List<NoteDto>?>(null) }
+    var draggingId by remember { mutableStateOf<String?>(null) }
     val session by container.session.state.collectAsState()
     val profilePicture by container.profileImage.file.collectAsState()
     val unread by container.notificationsWatcher.unread.collectAsState()
@@ -217,8 +242,12 @@ fun NotesScreen(
     val q = search.trim().lowercase()
     val visible = if (q.isEmpty()) notes else notes.filter { it.matchesSearch(q) }
     val showSections = filter.view == NotesView.ACTIVE && q.isEmpty()
-    val pinned = if (showSections) visible.filter { it.isPinned } else emptyList()
-    val others = if (showSections) visible.filter { !it.isPinned } else visible
+    // Dragging arranges the custom order, so only where the grid shows it: not while searching,
+    // and not in reminders or the trash, which keep orders of their own.
+    val canArrange = noteOrder == NoteOrders.CUSTOM && followsNoteOrder(filter.view) && q.isEmpty() && orderSupported == true
+    val shown = arranged?.takeIf { canArrange } ?: visible
+    val pinned = if (showSections) shown.filter { it.isPinned } else emptyList()
+    val others = if (showSections) shown.filter { !it.isPinned } else shown
 
     val selectedNotes = visible.filter { it.id in selectedIds }
     val selecting = selectedNotes.isNotEmpty()
@@ -491,6 +520,18 @@ fun NotesScreen(
                             )
                         },
                         actions = {
+                            // How the notes are ordered: only where an order applies, and only once
+                            // it is known whether the server can keep a custom one.
+                            if (followsNoteOrder(filter.view) && orderSupported != null) {
+                                val custom = noteOrder == NoteOrders.CUSTOM
+                                IconButton(onClick = { orderSheetOpen = true }) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.Sort,
+                                        contentDescription = if (custom) "Sort: custom order" else "Sort: latest first",
+                                        tint = if (custom) KeepItColors.AccentInk else KeepItColors.TextMuted,
+                                    )
+                                }
+                            }
                             // Shows the layout a tap switches to, as Keep's does.
                             val grid = notesLayout == NotesLayout.Grid
                             IconButton(
@@ -554,7 +595,8 @@ fun NotesScreen(
                 }
             },
         ) { padding ->
-            // A tap opens a note, or while selecting picks it; a long press starts the selection.
+            // A tap opens a note, or while selecting picks it; a long press starts the selection. In
+            // the custom order the drag handle around the card owns the long press instead.
             val card: @Composable (NoteDto) -> Unit = { note ->
                 NoteCard(
                     note = note,
@@ -567,8 +609,101 @@ fun NotesScreen(
                     // A list chip shows that list alone, as picking it in the drawer does.
                     onOpenList = { listId -> applyFilter(NotesFilter(NotesView.ACTIVE, setOf(listId))) },
                     onClick = { if (selecting) toggleSelected(note.id) else onOpenNote(note.id) },
-                    onLongClick = { toggleSelected(note.id) },
+                    onLongClick = if (canArrange) null else ({ toggleSelected(note.id) }),
                 )
+            }
+
+            val gridState = rememberLazyStaggeredGridState()
+            // Swaps two notes while one is dragged over the other, within one group: a pinned note
+            // and an unpinned one never trade places, as the sort would put them back.
+            val reorderState = rememberReorderableLazyStaggeredGridState(gridState) { from, to ->
+                val list = arranged ?: return@rememberReorderableLazyStaggeredGridState
+                val a = list.indexOfFirst { it.id == noteIdOfKey(from.key) }
+                val b = list.indexOfFirst { it.id == noteIdOfKey(to.key) }
+                if (a < 0 || b < 0 || list[a].isPinned != list[b].isPinned) return@rememberReorderableLazyStaggeredGridState
+                arranged = list.toMutableList().apply { add(b, removeAt(a)) }
+            }
+
+            /**
+             * The drag ended: sends the move if the note changed places in its group. One that
+             * didn't move was a long press, which selects, as it does in the other orders.
+             */
+            fun finishArranging() {
+                val id = draggingId
+                val list = arranged
+                draggingId = null
+                if (id == null || list == null) {
+                    arranged = null
+                    return
+                }
+                // Gone already if a sync took it away mid-drag (deleted on another device).
+                val moved = list.firstOrNull { it.id == id } ?: run {
+                    arranged = null
+                    return
+                }
+                val group = list.filter { it.isPinned == moved.isPinned }
+                val before = visible.filter { it.isPinned == moved.isPinned }.map { it.id }
+                if (group.map { it.id } == before) {
+                    arranged = null
+                    toggleSelected(id)
+                    return
+                }
+                val at = group.indexOfFirst { it.id == id }
+                scope.launch {
+                    repo.moveNote(id, afterId = group.getOrNull(at - 1)?.id, beforeId = group.getOrNull(at + 1)?.id)
+                    // The cache has the new order now, so the grid can go back to reading it.
+                    arranged = null
+                }
+            }
+
+            /**
+             * A note in the grid: in the custom order one that can be picked up and dragged, with
+             * "Move earlier" and "Move later" for TalkBack, which can't drag.
+             */
+            val gridCard: @Composable LazyStaggeredGridItemScope.(NoteDto, String) -> Unit = { note, key ->
+                if (!canArrange) {
+                    card(note)
+                } else {
+                    ReorderableItem(reorderState, key = key) { dragging ->
+                        val group = shown.filter { it.isPinned == note.isPinned }
+                        val at = group.indexOfFirst { it.id == note.id }
+                        val lift by animateFloatAsState(if (dragging) 1.04f else 1f, label = "lift")
+                        Box(
+                            modifier = Modifier
+                                .longPressDraggableHandle(
+                                    onDragStarted = {
+                                        draggingId = note.id
+                                        arranged = visible
+                                    },
+                                    onDragStopped = { finishArranging() },
+                                )
+                                .graphicsLayer {
+                                    scaleX = lift
+                                    scaleY = lift
+                                    shadowElevation = if (dragging) 16.dp.toPx() else 0f
+                                    shape = NoteCardShape
+                                }
+                                .semantics {
+                                    customActions = listOfNotNull(
+                                        group.getOrNull(at - 1)?.let { prev ->
+                                            CustomAccessibilityAction("Move earlier") {
+                                                scope.launch { repo.moveNote(note.id, group.getOrNull(at - 2)?.id, prev.id) }
+                                                true
+                                            }
+                                        },
+                                        group.getOrNull(at + 1)?.let { next ->
+                                            CustomAccessibilityAction("Move later") {
+                                                scope.launch { repo.moveNote(note.id, next.id, group.getOrNull(at + 2)?.id) }
+                                                true
+                                            }
+                                        },
+                                    )
+                                },
+                        ) {
+                            card(note)
+                        }
+                    }
+                }
             }
             val content: @Composable BoxScope.() -> Unit = {
                 when {
@@ -600,6 +735,7 @@ fun NotesScreen(
                     // leaves a hole beside a tall one. The list is the same grid with one column.
                     // The labels and "Delete all" span the full width.
                     else -> LazyVerticalStaggeredGrid(
+                        state = gridState,
                         columns = if (notesLayout == NotesLayout.Grid) {
                             StaggeredGridCells.Adaptive(minSize = 160.dp)
                         } else {
@@ -616,12 +752,12 @@ fun NotesScreen(
                             item(key = "label-pinned", span = StaggeredGridItemSpan.FullLine) {
                                 SectionLabel("PINNED", pinned.size)
                             }
-                            items(pinned, key = { "p-${it.id}" }) { note -> card(note) }
+                            items(pinned, key = { "p-${it.id}" }) { note -> gridCard(note, "p-${note.id}") }
                             item(key = "label-others", span = StaggeredGridItemSpan.FullLine) {
                                 SectionLabel("OTHERS", others.size)
                             }
                         }
-                        items(others, key = { it.id }) { note -> card(note) }
+                        items(others, key = { it.id }) { note -> gridCard(note, note.id) }
                         // Below the last note, as on the web, rather than in the top bar: that is
                         // full already, and emptying the trash is rare enough to earn a scroll.
                         // Hidden while searching, where "all" would be ambiguous, and while
@@ -678,6 +814,19 @@ fun NotesScreen(
                 )
             }
         }
+    }
+
+    if (orderSheetOpen) {
+        NoteOrderSheet(
+            order = noteOrder,
+            standalone = standalone,
+            customSupported = orderSupported == true,
+            onPick = { order ->
+                orderSheetOpen = false
+                scope.launch { repo.setNoteOrder(order) }
+            },
+            onDismiss = { orderSheetOpen = false },
+        )
     }
 
     // ---- list management dialogs (create / edit / delete-confirm) ----
@@ -1111,6 +1260,9 @@ private fun SyncStatusStrip(isOnline: Boolean, problem: SyncProblem?, pending: I
         Text(text = text, color = KeepItColors.TextMuted, fontSize = 12.sp)
     }
 }
+
+/** The note id a grid item's key stands for: pinned notes are keyed `p-<id>`; labels stand for none. */
+private fun noteIdOfKey(key: Any): String? = (key as? String)?.removePrefix("p-")
 
 @Composable
 private fun SectionLabel(text: String, count: Int) {

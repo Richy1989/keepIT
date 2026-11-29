@@ -97,26 +97,7 @@ class Outbox(private val store: LocalStore) {
 
     /** Rewrites every queued op that references a temp note id to the server-assigned id. */
     suspend fun remapId(tempId: String, realId: String) = mutex.withLock {
-        ops = ops.map { op ->
-            when (op) {
-                is PendingOp.Update -> if (op.noteId == tempId) op.copy(noteId = realId) else op
-                is PendingOp.SetState -> if (op.noteId == tempId) op.copy(noteId = realId) else op
-                is PendingOp.SetLists -> if (op.noteId == tempId) op.copy(noteId = realId) else op
-                is PendingOp.SetReminder -> if (op.noteId == tempId) op.copy(noteId = realId) else op
-                is PendingOp.ClearReminder -> if (op.noteId == tempId) op.copy(noteId = realId) else op
-                is PendingOp.Delete -> if (op.noteId == tempId) op.copy(noteId = realId) else op
-                // The case that matters most: a photo attached to a note that was itself created
-                // offline would otherwise upload against an id the server has never seen.
-                is PendingOp.AttachMedia -> if (op.noteId == tempId) op.copy(noteId = realId) else op
-                is PendingOp.DeleteMedia -> if (op.noteId == tempId) op.copy(noteId = realId) else op
-                is PendingOp.EmptyTrash ->
-                    if (tempId !in op.noteIds) op
-                    else op.copy(noteIds = op.noteIds.map { if (it == tempId) realId else it })
-                is PendingOp.Create -> op
-                // List ops reference lists, not notes — see [remapListId].
-                is PendingOp.CreateList, is PendingOp.UpdateList, is PendingOp.DeleteList -> op
-            }
-        }.toMutableList()
+        ops = remapNoteIds(ops, tempId, realId).toMutableList()
         persist()
     }
 
@@ -312,6 +293,13 @@ fun coalesce(ops: List<PendingOp>, incoming: PendingOp): List<PendingOp> {
 
         is PendingOp.CreateList -> ops + incoming
 
+        // Only where the note ends up matters: a later move replaces an earlier one. Its neighbours
+        // are named as the grid showed them after every earlier move, so nothing else changes.
+        is PendingOp.MoveNote -> ops.filterNot { it is PendingOp.MoveNote && it.noteId == id } + incoming
+
+        // Only the last choice matters.
+        is PendingOp.SetNoteOrder -> ops.filterNot { it is PendingOp.SetNoteOrder } + incoming
+
         is PendingOp.UpdateList -> {
             // Fold into whatever already carries this list's name, color and icon — its queued create,
             // else an earlier rename. Only a list with neither gets an op of its own.
@@ -377,6 +365,35 @@ fun withoutListReferences(ops: List<PendingOp>, listId: String): List<PendingOp>
         }
         is PendingOp.SetLists -> if (listId !in op.listIds) op else op.copy(listIds = op.listIds - listId)
         else -> op
+    }
+}
+
+/** [ops] with every reference to the temp note [tempId] — a move's neighbours included — moved to [realId]. */
+fun remapNoteIds(ops: List<PendingOp>, tempId: String, realId: String): List<PendingOp> = ops.map { op ->
+    when (op) {
+        is PendingOp.Update -> if (op.noteId == tempId) op.copy(noteId = realId) else op
+        is PendingOp.SetState -> if (op.noteId == tempId) op.copy(noteId = realId) else op
+        is PendingOp.SetLists -> if (op.noteId == tempId) op.copy(noteId = realId) else op
+        is PendingOp.SetReminder -> if (op.noteId == tempId) op.copy(noteId = realId) else op
+        is PendingOp.ClearReminder -> if (op.noteId == tempId) op.copy(noteId = realId) else op
+        is PendingOp.Delete -> if (op.noteId == tempId) op.copy(noteId = realId) else op
+        // The case that matters most: a photo attached to a note that was itself created
+        // offline would otherwise upload against an id the server has never seen.
+        is PendingOp.AttachMedia -> if (op.noteId == tempId) op.copy(noteId = realId) else op
+        is PendingOp.DeleteMedia -> if (op.noteId == tempId) op.copy(noteId = realId) else op
+        is PendingOp.EmptyTrash ->
+            if (tempId !in op.noteIds) op
+            else op.copy(noteIds = op.noteIds.map { if (it == tempId) realId else it })
+        // The moved note and either neighbour may each have been made offline.
+        is PendingOp.MoveNote -> op.copy(
+            noteId = if (op.noteId == tempId) realId else op.noteId,
+            afterNoteId = if (op.afterNoteId == tempId) realId else op.afterNoteId,
+            beforeNoteId = if (op.beforeNoteId == tempId) realId else op.beforeNoteId,
+        )
+        is PendingOp.Create -> op
+        // List ops reference lists, not notes — see [remapListId].
+        is PendingOp.CreateList, is PendingOp.UpdateList, is PendingOp.DeleteList -> op
+        is PendingOp.SetNoteOrder -> op
     }
 }
 

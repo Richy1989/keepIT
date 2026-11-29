@@ -40,6 +40,7 @@ import org.hyperstarit.keepitapp.data.offline.applyPendingLists
 import org.hyperstarit.keepitapp.data.offline.changedFields
 import org.hyperstarit.keepitapp.data.offline.colorOps
 import org.hyperstarit.keepitapp.data.offline.listMembershipOps
+import org.hyperstarit.keepitapp.data.offline.noteOrderOf
 import org.hyperstarit.keepitapp.data.offline.settleDueReminders
 import org.hyperstarit.keepitapp.data.offline.stateOps
 import org.hyperstarit.keepitapp.data.offline.visibleNotes
@@ -111,6 +112,17 @@ class NotesRepository(
     val allNotes: StateFlow<List<NoteDto>> get() = cache
     private val cachedLists = MutableStateFlow<List<ListDto>>(emptyList())
 
+    /** The `noteOrder` setting as the server last gave it; null until it has been read. */
+    private val storedNoteOrder = MutableStateFlow<String?>(null)
+
+    /**
+     * How the notes are ordered ([NoteOrders]), on all the user's devices: a choice still queued
+     * wins over the server's, so it shows at once, offline and in standalone mode alike.
+     */
+    val noteOrder: StateFlow<String> =
+        combine(storedNoteOrder, outbox.pendingOps) { stored, ops -> noteOrderOf(stored, ops) }
+            .stateIn(scope, SharingStarted.Eagerly, NoteOrders.UPDATED)
+
     /** Which user the on-disk cache belongs to; a different sign-in wipes it. */
     private var cacheUserId: String = ""
 
@@ -137,7 +149,7 @@ class NotesRepository(
     }
 
     val notes: StateFlow<List<NoteDto>> =
-        combine(cache, filter) { all, f -> visibleNotes(all, f) }
+        combine(cache, filter, noteOrder) { all, f, order -> visibleNotes(all, f, order) }
             .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     /** Lists with their counts recomputed locally, so the drawer stays correct offline. */
@@ -168,6 +180,7 @@ class NotesRepository(
                 cacheUserId = snapshot.userId
                 cache.value = snapshot.notes
                 cachedLists.value = snapshot.lists
+                storedNoteOrder.value = snapshot.noteOrder
             }
             loadedFromDisk = true
         }
@@ -239,6 +252,7 @@ class NotesRepository(
     private suspend fun forgetLocalData() {
         cache.value = emptyList()
         cachedLists.value = emptyList()
+        storedNoteOrder.value = null
         idAliases.clear()
         listAliases.clear()
         outbox.clear()
@@ -328,6 +342,21 @@ class NotesRepository(
         if (ids.isEmpty()) return
         mutate(PendingOp.EmptyTrash(ids.map(::resolve), enqueuedAtUtc = nowUtc()))
     }
+
+    // ---- the custom note order (issue #66) ----
+
+    /** Chooses how the notes are ordered ([NoteOrders]); turning custom on places the notes without a place. */
+    suspend fun setNoteOrder(order: String) {
+        if (order == noteOrder.value) return
+        mutate(PendingOp.SetNoteOrder(order, enqueuedAtUtc = nowUtc()))
+    }
+
+    /**
+     * Moves a note in the custom order, between the notes it was dropped between ([afterId] just
+     * before it, [beforeId] just after it, as the grid showed them); neither puts it at the top.
+     */
+    suspend fun moveNote(id: String, afterId: String?, beforeId: String?) =
+        mutate(PendingOp.MoveNote(resolve(id), afterId?.let(::resolve), beforeId?.let(::resolve), enqueuedAtUtc = nowUtc()))
 
     // ---- note media ----
 
@@ -525,7 +554,8 @@ class NotesRepository(
 
     // ---- SyncEngine.CacheUpdater ----
 
-    override suspend fun onFetched(notes: List<NoteDto>, lists: List<ListDto>, stillPending: List<PendingOp>) {
+    override suspend fun onFetched(notes: List<NoteDto>, lists: List<ListDto>, stillPending: List<PendingOp>, noteOrder: String?) {
+        if (noteOrder != null) storedNoteOrder.value = noteOrder
         // Overlay anything still queued so local edits don't flicker away mid-replay.
         cache.value = applyPending(notes, stillPending)
         cachedLists.value = applyPendingLists(lists, stillPending)
@@ -607,6 +637,11 @@ class NotesRepository(
         persistCache()
     }
 
+    override suspend fun onNoteOrderSaved(order: String) {
+        storedNoteOrder.value = order
+        persistCache()
+    }
+
     override suspend fun onListDropped(tempId: String) {
         // Exactly what deleting it would have done locally.
         val gone = PendingOp.DeleteList(tempId)
@@ -619,7 +654,7 @@ class NotesRepository(
     // ---- persistence + widget ----
 
     private suspend fun persistCache() {
-        store.saveCache(CacheSnapshot(cacheUserId, cache.value, cachedLists.value))
+        store.saveCache(CacheSnapshot(cacheUserId, cache.value, cachedLists.value, storedNoteOrder.value))
         updateWidget()
     }
 
@@ -658,7 +693,8 @@ class NotesRepository(
     }
 
     private fun writeWidgetSnapshot() {
-        val notes = visibleNotes(cache.value, NotesFilter())
+        // In the order the grid shows them, so the widget's first notes are the grid's.
+        val notes = visibleNotes(cache.value, NotesFilter(), noteOrder.value)
         widgetPrefs.edit().putString(WIDGET_KEY, encodeWidgetSnapshot(widgetNotesFrom(notes))).apply()
     }
 

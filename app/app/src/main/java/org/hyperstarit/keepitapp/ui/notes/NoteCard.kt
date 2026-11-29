@@ -122,7 +122,11 @@ fun NoteCard(
     lists: List<ListDto> = emptyList(),
     onOpenList: (String) -> Unit = {},
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    /**
+     * What a long press does; null when something around the card owns it — in the custom order
+     * the drag handle does, and calls this itself on a long press that didn't move the note.
+     */
+    onLongClick: (() -> Unit)?,
 ) {
     val scope = rememberCoroutineScope()
     val swatch = noteSwatch(note.color)
@@ -161,7 +165,7 @@ fun NoteCard(
                 .semantics { this.selected = selected }
                 .combinedClickable(
                     onClickLabel = if (selecting) (if (selected) "Deselect" else "Select") else "Open",
-                    onLongClickLabel = if (selected) "Deselect" else "Select",
+                    onLongClickLabel = if (onLongClick == null) null else if (selected) "Deselect" else "Select",
                     onClick = onClick,
                     onLongClick = onLongClick,
                 ),
@@ -419,8 +423,12 @@ fun NoteCard(
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .pointerInput(Unit) {
-                        detectTapGestures(onTap = { currentOnClick() }, onLongPress = { currentOnLongClick() })
+                    // Restarted when the long press changes hands, which the detector reads only once.
+                    .pointerInput(onLongClick == null) {
+                        detectTapGestures(
+                            onTap = { currentOnClick() },
+                            onLongPress = currentOnLongClick?.let { longClick -> { longClick() } },
+                        )
                     },
             )
         }

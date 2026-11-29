@@ -112,6 +112,16 @@ interface KeepItApi {
     @PATCH("api/notes/{id}/state")
     suspend fun setNoteState(@Path("id") id: String, @Body body: NoteStateDto): NoteDto
 
+    /** Moves a note in the caller's custom order (server 1.7+, see [ServerFeatures.NOTE_ORDER]). */
+    @PUT("api/notes/{id}/position")
+    suspend fun moveNote(@Path("id") id: String, @Body body: MoveNoteDto): NoteDto
+
+    @GET("api/settings")
+    suspend fun settings(): UserSettingsDto
+
+    @PUT("api/settings")
+    suspend fun updateSettings(@Body body: UserSettingsDto): UserSettingsDto
+
     @PUT("api/notes/{id}/lists")
     suspend fun setNoteLists(@Path("id") id: String, @Body body: SetNoteListsDto): NoteDto
 

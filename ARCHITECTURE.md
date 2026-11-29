@@ -1223,10 +1223,59 @@ A note is one of several **types**, and any note can carry a background color an
 
 Plus, orthogonal to type: **image attachments** (any note, ordered, append-only — see "Profile
 images & media"), pin / archive / trash (per user), list membership (per user), sharing
-(owner-granted), and a reminder (per user).
+(owner-granted), a reminder (per user), and a place in the custom order (per user — below).
 
 Note there is no separate "image note" type: attachments hang off text and checklist notes alike,
 so a note whose content is just photos is an image note without the model needing to say so.
+
+### Custom note order
+
+Issue #66. A user chooses how their notes are ordered: **latest first** (most recently edited on
+top, the default) or **custom** (where they dragged them). Both keep pinned notes on top; the
+choice is `UserSettings.NoteOrder` (`"updated"` / `"custom"`), **synced**, so a note moved on the
+phone sits in the same place on the web. Reminders (soonest first) and trash (newest first) keep
+their own order in either mode.
+
+- **The place is per user**, `NoteUserState.SortKey`, like pin/archive/trash: collaborators on a
+  shared note each arrange their own grid, a move notifies only the caller's devices, and it never
+  touches `Note.UpdatedAtUtc` — arranging is not editing.
+- **One order, filtered by each view.** The grid's Pinned and Others, a list, the archive all read
+  the same keys. That is why a move names neighbours (`PUT api/notes/{id}/position` with
+  `afterNoteId` / `beforeNoteId`, as the client saw them) instead of an index, which differs per
+  view: the server puts the note right after `afterNoteId`, else right before `beforeNoteId`, else
+  (neither named) at the top. Neighbours that are gone by the time a queued move arrives leave the
+  note where it is.
+- **Fractional keys** (`Notes/SortKeys.cs`, a port of the `fractional-indexing` npm package): a key
+  between any two can always be made, so a move rewrites one row — small enough to queue offline,
+  and two devices' moves never fight over a renumbering. New notes take a key above the first, so
+  the integer part steps (`a0`, `Zz`, `Zy`…) and keys stay a few characters; a key past 48
+  characters (hundreds of drops into one gap) makes the server re-space the user's whole order,
+  which changes no one's sequence. The web and Android port the same algorithm to place a note
+  before the server answers, and all three are held to `keepITCore.Tests/SortKeyCases.json`, made
+  by the reference package.
+- **Compared ordinally, in memory.** Never by a database `ORDER BY`: Postgres collates text by
+  locale, which puts `a0` before `Zz`. A user's keys are a few hundred short strings.
+- **Every new view row gets a key at the top** — a created note, an accepted share, the welcome
+  note — in either mode, so turning custom on later finds new notes where latest first had them.
+  Rows from before 1.7 have none until the user turns custom on or first moves a note
+  (`NoteOrderService.EnsureKeysAsync`): they go after the keyed ones, most recently edited first,
+  so the first custom order is the one the user was looking at.
+- **Old apps** send `PUT api/settings` without `noteOrder`; null leaves it as it is. They sort
+  locally by `updatedAtUtc`, so they show latest first whatever the setting says.
+- **On Android** the order works offline and in standalone mode like every other change: a move
+  is `PendingOp.MoveNote` (neighbours, remapped like any temp id) and the choice is
+  `PendingOp.SetNoteOrder`, whose last queued value wins over the server's (cached in
+  `CacheSnapshot.noteOrder`). `applyOp` places notes by the server's rules (`NoteOps.kt`:
+  `sortKeyAfterMove`, `withSortKeys`, a top key for a note made offline), and `SyncEngine` drops
+  both ops for a server older than 1.7 (`ServerFeatures.NOTE_ORDER`), whose sort sheet offers only
+  latest first and says why. A move naming only neighbours that never reached the server is
+  dropped rather than sent with none, which would put the note at the top. Dragging is
+  Reorderable's long press in the staggered grid: in the custom order the drag handle owns the
+  long press, so a long press that doesn't move still selects, from one gesture detector rather
+  than two fighting over it. TalkBack gets "Move earlier" and "Move later" instead.
+- **Export/import:** `NoteDto.sortKey` travels in the archive like `isPinned`. Import never stores
+  it — the keys were made among someone's other notes — but uses it to put the imported notes on
+  top as one block, in the order they had (archives from before 1.7: newest first).
 
 ### Note backgrounds
 

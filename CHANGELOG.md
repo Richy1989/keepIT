@@ -3,6 +3,19 @@
 What changed in each keepIT release, for people running the server and for users of the Android
 app. Earlier versions are on the [releases page](https://github.com/Richy1989/keepIT/releases).
 
+## Unreleased
+
+### ✨ New Features
+
+- Custom note order — drag notes into the order you want, or keep the most recently edited on
+  top. Your choice and your arrangement are saved to your account, so every device shows the same
+  order, and on a shared note each person keeps their own. Web and Android (#66).
+
+### 📦 Deployment & Docs
+
+- Update the server along with the app: custom order needs server 1.7. The Android app hides it on
+  an older server and says so. The update adds two database columns and changes nothing else.
+
 ## 1.6.2
 
 ### 🔧 Improvements

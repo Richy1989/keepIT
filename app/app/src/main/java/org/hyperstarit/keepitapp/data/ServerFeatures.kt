@@ -35,6 +35,9 @@ class ServerFeatures(context: Context, private val client: ApiClient) {
      */
     val backgrounds: Boolean? get() = ServerVersions.atLeast(currentVersion(), BACKGROUNDS)
 
+    /** Whether the server keeps a custom note order ([NOTE_ORDER]): true, false, or null while unknown. */
+    val noteOrder: Boolean? get() = ServerVersions.atLeast(currentVersion(), NOTE_ORDER)
+
     /** The address last read from, and when ([SystemClock.elapsedRealtime]); null until a read succeeds. */
     @Volatile
     private var readFrom: String? = null
@@ -108,6 +111,13 @@ class ServerFeatures(context: Context, private val client: ApiClient) {
          * server has no such endpoint, so the share sheet doesn't offer it and says why.
          */
         val PUBLIC_LINKS = Triple(1, 6, 0)
+
+        /**
+         * The first release that keeps a custom note order ([NoteDto.sortKey], the `noteOrder`
+         * setting and `PUT api/notes/{id}/position`). With an older server the sort sheet offers
+         * only latest first and says why, and queued moves are left on this device.
+         */
+        val NOTE_ORDER = Triple(1, 7, 0)
     }
 }
 

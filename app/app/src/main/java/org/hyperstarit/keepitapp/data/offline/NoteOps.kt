@@ -6,11 +6,13 @@ import org.hyperstarit.keepitapp.data.ListDto
 import org.hyperstarit.keepitapp.data.NoteDto
 import org.hyperstarit.keepitapp.data.NoteFields
 import org.hyperstarit.keepitapp.data.NoteMediaDto
+import org.hyperstarit.keepitapp.data.NoteOrders
 import org.hyperstarit.keepitapp.data.NotesFilter
 import org.hyperstarit.keepitapp.data.NotesView
 import org.hyperstarit.keepitapp.data.ReminderRecurrences
 import org.hyperstarit.keepitapp.data.UpdateNoteDto
 import org.hyperstarit.keepitapp.data.SetNoteReminderDto
+import org.hyperstarit.keepitapp.data.SortKeys
 import org.hyperstarit.keepitapp.data.ensureUtc
 import java.time.Instant
 import java.time.LocalDateTime
@@ -26,7 +28,8 @@ import java.time.temporal.ChronoUnit
 
 /** Applies one queued op to the cached notes, exactly as the server eventually will. */
 fun applyOp(notes: List<NoteDto>, op: PendingOp): List<NoteDto> = when (op) {
-    is PendingOp.Create -> listOf(tempNote(op)) + notes
+    // On top of the custom order too, as the server places a note it creates.
+    is PendingOp.Create -> listOf(tempNote(op, topSortKey(notes))) + notes
 
     is PendingOp.Update -> notes.map { n ->
         // Only the fields the edit names, as the server will apply it: laid over a fresher fetch,
@@ -103,6 +106,51 @@ fun applyOp(notes: List<NoteDto>, op: PendingOp): List<NoteDto> = when (op) {
 
     // The lists themselves live beside the notes, not on them — see [applyListOp].
     is PendingOp.CreateList, is PendingOp.UpdateList -> notes
+
+    // A note whose place can't be worked out here (a neighbour without a key yet) keeps the one it
+    // has until the server answers.
+    is PendingOp.MoveNote -> sortKeyAfterMove(notes, op)?.let { key ->
+        notes.map { n -> if (n.id == op.noteId) n.copy(sortKey = key) else n }
+    } ?: notes
+
+    // Turning the custom order on gives a place to every note without one, as the server does.
+    is PendingOp.SetNoteOrder -> if (op.order == NoteOrders.CUSTOM) withSortKeys(notes) else notes
+}
+
+/** The key that puts a new note above every note in [notes]; null when there is none to make. */
+internal fun topSortKey(notes: List<NoteDto>): String? =
+    SortKeys.betweenOrNull(null, notes.mapNotNull { it.sortKey }.minOrNull())
+
+/**
+ * The key the server will give the note [op] moves, by the server's rule (`NoteOrderService.MoveAsync`):
+ * right after [PendingOp.MoveNote.afterNoteId] — before the next key of all the user's notes, not
+ * just the ones in view — else right before [PendingOp.MoveNote.beforeNoteId], else, when neither
+ * is named, at the top. Null when neighbours are named but gone, or have no key yet.
+ */
+internal fun sortKeyAfterMove(notes: List<NoteDto>, op: PendingOp.MoveNote): String? {
+    val others = notes.filter { it.id != op.noteId }
+    val keys = others.mapNotNull { it.sortKey }.sorted()
+    val after = op.afterNoteId?.let { id -> others.find { it.id == id } }
+    val before = op.beforeNoteId?.let { id -> others.find { it.id == id } }
+    return when {
+        after != null -> after.sortKey?.let { low -> SortKeys.betweenOrNull(low, keys.firstOrNull { it > low }) }
+        before != null -> before.sortKey?.let { high -> SortKeys.betweenOrNull(keys.lastOrNull { it < high }, high) }
+        op.afterNoteId == null && op.beforeNoteId == null -> SortKeys.betweenOrNull(null, keys.firstOrNull())
+        else -> null
+    }
+}
+
+/**
+ * [notes] with a key for every note that had none, after the keyed ones, most recently edited first:
+ * the server's `EnsureKeysAsync`, so the custom order a user turns on is the one they were looking at.
+ */
+internal fun withSortKeys(notes: List<NoteDto>): List<NoteDto> {
+    val unkeyed = notes.filter { it.sortKey == null }
+        .sortedWith(compareByDescending<NoteDto> { epochMs(it.updatedAtUtc) }.thenBy { it.id })
+    if (unkeyed.isEmpty()) return notes
+    val fresh = SortKeys.sequence(unkeyed.size, notes.mapNotNull { it.sortKey }.maxOrNull())
+    val keyOf = unkeyed.withIndex().associate { (i, n) -> n.id to fresh[i] }
+    return notes.map { n -> keyOf[n.id]?.let { n.copy(sortKey = it) } ?: n }
 }
 
 /**
@@ -136,8 +184,16 @@ fun applyListOp(lists: List<ListDto>, op: PendingOp): List<ListDto> = when (op) 
 
     is PendingOp.Create, is PendingOp.Update, is PendingOp.SetState, is PendingOp.SetLists,
     is PendingOp.SetReminder, is PendingOp.ClearReminder, is PendingOp.Delete,
-    is PendingOp.AttachMedia, is PendingOp.DeleteMedia, is PendingOp.EmptyTrash -> lists
+    is PendingOp.AttachMedia, is PendingOp.DeleteMedia, is PendingOp.EmptyTrash,
+    is PendingOp.MoveNote, is PendingOp.SetNoteOrder -> lists
 }
+
+/**
+ * The note order the user chose: the last one still queued, else [stored] (the server's, or this
+ * device's in standalone mode), else latest first.
+ */
+fun noteOrderOf(stored: String?, ops: List<PendingOp>): String =
+    NoteOrders.of(ops.filterIsInstance<PendingOp.SetNoteOrder>().lastOrNull()?.order ?: stored)
 
 /** Overlays every still-queued list op onto a fresh server fetch — [applyPending] for lists. */
 fun applyPendingLists(lists: List<ListDto>, ops: List<PendingOp>): List<ListDto> =
@@ -172,7 +228,7 @@ fun applyPending(notes: List<NoteDto>, ops: List<PendingOp>): List<NoteDto> =
     ops.fold(notes, ::applyOp)
 
 /** The local NoteDto for a note created offline, alive until the POST returns the real one. */
-private fun tempNote(op: PendingOp.Create): NoteDto = NoteDto(
+private fun tempNote(op: PendingOp.Create, sortKey: String?): NoteDto = NoteDto(
     id = op.tempId,
     type = op.dto.type,
     title = op.dto.title,
@@ -181,15 +237,17 @@ private fun tempNote(op: PendingOp.Create): NoteDto = NoteDto(
     background = op.dto.background,
     checklistItems = op.dto.checklistItems ?: emptyList(),
     listIds = op.dto.listIds ?: emptyList(),
+    sortKey = sortKey,
     createdAtUtc = op.enqueuedAtUtc,
     updatedAtUtc = op.enqueuedAtUtc,
 )
 
 /**
  * The grid slice for a filter, mirroring the server's `GetNotes` semantics now that filtering is
- * local: view from the per-user flags, list filter as a union, then [sortFor] the view.
+ * local: view from the per-user flags, list filter as a union, then [sortFor] the view in [order]
+ * ([NoteOrders]).
  */
-fun visibleNotes(notes: List<NoteDto>, filter: NotesFilter): List<NoteDto> = notes
+fun visibleNotes(notes: List<NoteDto>, filter: NotesFilter, order: String = NoteOrders.UPDATED): List<NoteDto> = notes
     .filter { n ->
         when (filter.view) {
             NotesView.TRASHED -> n.isTrashed
@@ -201,16 +259,26 @@ fun visibleNotes(notes: List<NoteDto>, filter: NotesFilter): List<NoteDto> = not
         }
     }
     .filter { n -> filter.listIds.isEmpty() || n.listIds.any { it in filter.listIds } }
-    .sortedWith(sortFor(filter.view))
+    .sortedWith(sortFor(filter.view, order))
+
+/** Whether a view follows the custom order. Reminders (soonest first) and trash (newest first) never do. */
+fun followsNoteOrder(view: NotesView): Boolean = view == NotesView.ACTIVE || view == NotesView.ARCHIVED
 
 /**
  * The comparator for a view, matching the server's `GetNotes` and the web's `sortNotesFor`: the
  * reminders view is soonest-due first and ignores pins; every other view is pinned first, then
- * most recently updated.
+ * most recently updated — or, in the custom order, by [NoteDto.sortKey], notes without one after
+ * the rest. Keys compare by code unit ([String.compareTo]), as on the server.
  */
-private fun sortFor(view: NotesView): Comparator<NoteDto> =
-    if (view == NotesView.REMINDERS) compareBy { epochMs(it.remindAtUtc ?: "") }
-    else compareByDescending<NoteDto> { it.isPinned }.thenByDescending { epochMs(it.updatedAtUtc) }
+private fun sortFor(view: NotesView, order: String): Comparator<NoteDto> = when {
+    view == NotesView.REMINDERS -> compareBy { epochMs(it.remindAtUtc ?: "") }
+    order == NoteOrders.CUSTOM && followsNoteOrder(view) -> compareByDescending<NoteDto> { it.isPinned }
+        .thenBy { it.sortKey == null }
+        .thenBy { it.sortKey }
+        .thenByDescending { epochMs(it.updatedAtUtc) }
+        .thenBy { it.id }
+    else -> compareByDescending<NoteDto> { it.isPinned }.thenByDescending { epochMs(it.updatedAtUtc) }
+}
 
 /** Per-list active note counts for the drawer, replacing the server-computed `ListDto.noteCount`. */
 fun activeListCounts(notes: List<NoteDto>): Map<String, Int> = notes

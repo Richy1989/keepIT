@@ -14,8 +14,8 @@ import java.util.UUID
 /**
  * One queued offline mutation, mirroring the [org.hyperstarit.keepitapp.data.NotesRepository]
  * mutations 1:1 — the note ops (create, update, set-state, set-lists, set-reminder,
- * clear-reminder, delete, attach/delete media, empty trash) and the list ops (create, rename,
- * delete). Ops are
+ * clear-reminder, delete, attach/delete media, empty trash, move in the custom order), the list
+ * ops (create, rename, delete) and the note-order setting. Ops are
  * persisted in the outbox file and replayed FIFO against the same REST endpoints once the server is
  * reachable — payloads are absolute (full DTOs, not diffs), so replay is idempotent. An [Update]
  * names the fields it changed ([org.hyperstarit.keepitapp.data.UpdateNoteDto.fields]) and the
@@ -55,6 +55,9 @@ sealed class PendingOp {
             is AttachMedia -> noteId
             is DeleteMedia -> noteId
             is EmptyTrash -> ""
+            is MoveNote -> noteId
+            // A setting of the user's, not of a note or list.
+            is SetNoteOrder -> ""
             is CreateList -> tempId
             is UpdateList -> listId
             is DeleteList -> listId
@@ -173,6 +176,36 @@ sealed class PendingOp {
     @SerialName("emptyTrash")
     data class EmptyTrash(
         val noteIds: List<String>,
+        override val opId: String = newOpId(),
+        override val enqueuedAtUtc: String = "",
+    ) : PendingOp()
+
+    /**
+     * Moves a note in the custom order (issue #66), between the notes it was dropped between as the
+     * grid showed them: right after [afterNoteId], else right before [beforeNoteId], else (neither
+     * named) to the top — the server's rule, which [applyOp] follows locally. Neighbours rather than
+     * a key, so a move replayed long after it was made (standalone, or offline) still lands next to
+     * the same notes; either may be a temp id, remapped like the moved note's own ([Outbox.remapId]).
+     */
+    @Serializable
+    @SerialName("moveNote")
+    data class MoveNote(
+        val noteId: String,
+        val afterNoteId: String? = null,
+        val beforeNoteId: String? = null,
+        override val opId: String = newOpId(),
+        override val enqueuedAtUtc: String = "",
+    ) : PendingOp()
+
+    /**
+     * Chooses how the notes are ordered ([org.hyperstarit.keepitapp.data.NoteOrders]), a setting the
+     * server keeps for all the user's devices. Queued like a note change, so it works offline and in
+     * standalone mode, where the queue is where the choice lives until a server is connected.
+     */
+    @Serializable
+    @SerialName("setNoteOrder")
+    data class SetNoteOrder(
+        val order: String,
         override val opId: String = newOpId(),
         override val enqueuedAtUtc: String = "",
     ) : PendingOp()

@@ -20,6 +20,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.hyperstarit.keepitapp.data.ApiClient
 import org.hyperstarit.keepitapp.data.EmptyTrashDto
 import org.hyperstarit.keepitapp.data.ListDto
+import org.hyperstarit.keepitapp.data.MoveNoteDto
+import org.hyperstarit.keepitapp.data.NoteOrders
 import org.hyperstarit.keepitapp.data.RefreshFailedException
 import org.hyperstarit.keepitapp.data.NoteDto
 import org.hyperstarit.keepitapp.data.NoteMediaDto
@@ -70,10 +72,21 @@ class SyncEngine(
 ) {
     /** How synced data lands in the repository's cache — implemented by NotesRepository. */
     interface CacheUpdater {
-        suspend fun onFetched(notes: List<NoteDto>, lists: List<ListDto>, stillPending: List<PendingOp>)
+        /**
+         * The server's data, with [noteOrder] its `noteOrder` setting: null when it wasn't read
+         * (the server's version isn't known yet), [org.hyperstarit.keepitapp.data.NoteOrders.UPDATED]
+         * from a server older than 1.7, which has no other.
+         */
+        suspend fun onFetched(notes: List<NoteDto>, lists: List<ListDto>, stillPending: List<PendingOp>, noteOrder: String?)
         suspend fun onIdRemapped(tempId: String, realId: String)
         suspend fun onMediaUploaded(noteId: String, media: NoteMediaDto)
         suspend fun onListIdRemapped(tempId: String, realId: String)
+
+        /**
+         * The server took a note order: it is the stored one from now on, before the op that chose
+         * it leaves the outbox, so the grid doesn't flick back to the old order until the next fetch.
+         */
+        suspend fun onNoteOrderSaved(order: String)
 
         /** A list the server refused to create is gone for good; drop it and every membership in it. */
         suspend fun onListDropped(tempId: String)
@@ -220,6 +233,27 @@ class SyncEngine(
 
                     is PendingOp.UpdateList -> client.api.updateList(op.listId, op.dto)
                     is PendingOp.DeleteList -> client.api.deleteList(op.listId)
+
+                    // A server older than 1.7 keeps no custom order: the move stays on this device,
+                    // and the next fetch puts the server's order back.
+                    is PendingOp.MoveNote -> {
+                        val move = moveForServer(op)
+                        if (serverFeatures.noteOrder != true || move == null) {
+                            outbox.removeFirst(op.opId)
+                            continue
+                        }
+                        client.api.moveNote(op.noteId, move)
+                    }
+
+                    // The server sets theme and accent from every update, so they go back as it has them.
+                    is PendingOp.SetNoteOrder -> {
+                        if (serverFeatures.noteOrder != true) {
+                            outbox.removeFirst(op.opId)
+                            continue
+                        }
+                        val saved = client.api.updateSettings(client.api.settings().copy(noteOrder = op.order))
+                        updater.onNoteOrderSaved(NoteOrders.of(saved.noteOrder))
+                    }
                 }
                 outbox.removeFirst(op.opId)
                 sent++
@@ -278,10 +312,17 @@ class SyncEngine(
             val archived = async { client.api.notes(archived = true) }
             val trashed = async { client.api.notes(trashed = true) }
             val lists = async { client.api.lists() }
+            // One request more per pass, and only from a server that has the setting.
+            val settings = if (serverFeatures.noteOrder == true) async { client.api.settings() } else null
             updater.onFetched(
                 notes = active.await() + archived.await() + trashed.await(),
                 lists = lists.await(),
                 stillPending = outbox.snapshot(),
+                noteOrder = when (serverFeatures.noteOrder) {
+                    true -> NoteOrders.of(settings?.await()?.noteOrder)
+                    false -> NoteOrders.UPDATED
+                    null -> null
+                },
             )
         }
         connectivity.markOnline()
@@ -334,6 +375,8 @@ class SyncEngine(
             is PendingOp.CreateList -> "creating a list"
             is PendingOp.UpdateList -> "renaming a list"
             is PendingOp.DeleteList -> "deleting a list"
+            is PendingOp.MoveNote -> "moving a note"
+            is PendingOp.SetNoteOrder -> "the note order"
         }
         val isListOp = op is PendingOp.CreateList || op is PendingOp.UpdateList || op is PendingOp.DeleteList
         val why = when (code) {
@@ -352,6 +395,21 @@ class SyncEngine(
             else -> " Its text was saved to Documents/keepIT."
         }
         return "Couldn't sync $what — $why.$kept"
+    }
+
+    /**
+     * [op]'s neighbours as the server can take them, or null when it should not be sent at all. A
+     * neighbour still under a temp id was never created on the server (its create was refused, or it
+     * was deleted before it replayed): it is left out, and the server places the note by the other
+     * one. A move whose every named neighbour is gone so is dropped, as the server would leave the
+     * note where it is — sending it with none would put the note at the top instead.
+     */
+    private fun moveForServer(op: PendingOp.MoveNote): MoveNoteDto? {
+        val after = op.afterNoteId?.takeUnless(PendingOp::isTempId)
+        val before = op.beforeNoteId?.takeUnless(PendingOp::isTempId)
+        val namedAny = op.afterNoteId != null || op.beforeNoteId != null
+        if (namedAny && after == null && before == null) return null
+        return MoveNoteDto(afterNoteId = after, beforeNoteId = before)
     }
 
     private companion object {

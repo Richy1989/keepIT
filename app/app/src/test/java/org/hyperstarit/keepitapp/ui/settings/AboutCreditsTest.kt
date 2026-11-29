@@ -41,6 +41,7 @@ class AboutCreditsTest {
         "commonmark.ext.gfm.strikethrough" to "commonmark-java",
         "commonmark.ext.gfm.tables" to "commonmark-java",
         "commonmark.ext.task.list.items" to "commonmark-java",
+        "reorderable" to "Reorderable",
     )
 
     /** Shipped dependencies with no credit of their own, and why. None today. */
