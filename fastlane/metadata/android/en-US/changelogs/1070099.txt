@@ -1,0 +1,1 @@
+Custom note order: choose "Custom order" from the sort button and long-press a note to drag it where you want it. Your arrangement is saved to your account, so the web app shows the same order, and on a shared note everyone keeps their own. Works offline and without a server too. Custom order needs keepIT server 1.7.

@@ -3,7 +3,7 @@
 What changed in each keepIT release, for people running the server and for users of the Android
 app. Earlier versions are on the [releases page](https://github.com/Richy1989/keepIT/releases).
 
-## Unreleased
+## 1.7.0
 
 ### ✨ New Features
 
@@ -13,8 +13,10 @@ app. Earlier versions are on the [releases page](https://github.com/Richy1989/ke
 
 ### 📦 Deployment & Docs
 
-- Update the server along with the app: custom order needs server 1.7. The Android app hides it on
-  an older server and says so. The update adds two database columns and changes nothing else.
+- Update the server along with the app: custom order needs server 1.7. With an older server the
+  Android app offers only latest first and says why. The update adds two database columns and
+  changes nothing else.
+- The About page credits dnd kit (web) and Reorderable (Android), which drag the notes into order.
 
 ## 1.6.2
 
