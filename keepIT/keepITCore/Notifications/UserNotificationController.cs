@@ -25,14 +25,17 @@ namespace keepITCore.Notifications
         private readonly AppDbContext _db;
         private readonly IRealtimeNotifier _notifier;
         private readonly NoteAccessService _access;
+        private readonly NoteOrderService _order;
 
         /// <summary>Injects the database context, the realtime change notifier and note access.</summary>
         /// <param name="db">The EF Core context.</param>
         /// <param name="notifier">Pushes change signals to the caller's other devices.</param>
         /// <param name="access">Finds who is on a note, to tell them an invite was answered.</param>
-        public UserNotificationController(AppDbContext db, IRealtimeNotifier notifier, NoteAccessService access)
+        /// <param name="order">Places an accepted note in the caller's custom order.</param>
+        public UserNotificationController(AppDbContext db, IRealtimeNotifier notifier, NoteAccessService access, NoteOrderService order)
         {
             _db = db;
+            _order = order;
             _notifier = notifier;
             _access = access;
         }
@@ -115,7 +118,13 @@ namespace keepITCore.Notifications
                         CreatedAtUtc = DateTime.UtcNow,
                     });
                     // Give the grantee a per-user view row so the note shows up in their grid.
-                    _db.NoteUserStates.Add(new NoteUserState { NoteId = invite.SharedNoteId, UserId = callerId.Value });
+                    // It arrives on top of their custom order, like a note they made.
+                    _db.NoteUserStates.Add(new NoteUserState
+                    {
+                        NoteId = invite.SharedNoteId,
+                        UserId = callerId.Value,
+                        SortKey = await _order.TopKeyAsync(callerId.Value),
+                    });
                 }
             }
 

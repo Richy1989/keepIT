@@ -28,6 +28,15 @@ public class NoteDto
     public bool IsArchived { get; set; }
     public bool IsTrashed { get; set; }
 
+    /// <summary>
+    /// Where the note sits in the caller's custom order (their own, like the flags above): a
+    /// fractional key, lowest first, compared ordinally — never by a locale's collation. Clients
+    /// sort by it when the caller's <c>noteOrder</c> setting is <c>"custom"</c> and never make one
+    /// to send: a move names its neighbours (<c>PUT api/notes/{id}/position</c>). Null for a note
+    /// placed before custom order existed, until the caller first moves a note or turns it on.
+    /// </summary>
+    public string? SortKey { get; set; }
+
     /// <summary>The caller's reminder on this note (per-user, like the flags above). Null = none set.</summary>
     public DateTime? RemindAtUtc { get; set; }
 

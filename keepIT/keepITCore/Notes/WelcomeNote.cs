@@ -60,7 +60,8 @@ public static class WelcomeNote
             UpdatedAtUtc = nowUtc,
         };
         // The owner's private view row — its existence puts the note in their grid.
-        note.UserStates.Add(new NoteUserState { NoteId = note.Id, UserId = ownerId });
+        // A new account has no other note, so the welcome note takes the first key of the custom order.
+        note.UserStates.Add(new NoteUserState { NoteId = note.Id, UserId = ownerId, SortKey = SortKeys.Between(null, null) });
         return note;
     }
 }

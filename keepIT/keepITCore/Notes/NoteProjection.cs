@@ -44,6 +44,7 @@ public static class NoteProjection
             IsPinned = state?.IsPinned ?? false,
             IsArchived = state?.IsArchived ?? false,
             IsTrashed = state?.IsTrashed ?? false,
+            SortKey = state?.SortKey,
             RemindAtUtc = reminder?.RemindAtUtc,
             ReminderRecurrence = reminder?.Recurrence,
             ReminderTimeZone = reminder is null ? null : ReminderSchedule.ZoneIdOf(reminder.TimeZone),

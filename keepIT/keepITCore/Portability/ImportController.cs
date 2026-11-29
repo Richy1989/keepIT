@@ -76,6 +76,7 @@ public class ImportController : ControllerBase
     private readonly NoteMediaProcessor _processor;
     private readonly IRealtimeNotifier _notifier;
     private readonly MediaOptions _options;
+    private readonly NoteOrderService _order;
 
     /// <summary>Injects the context, storage, image processor, notifier and media limits.</summary>
     /// <param name="db">The EF Core context.</param>
@@ -83,13 +84,16 @@ public class ImportController : ControllerBase
     /// <param name="processor">Re-validates and re-encodes every image in the archive.</param>
     /// <param name="notifier">Pushes change signals to the caller's devices.</param>
     /// <param name="options">Media limits, applied to imported images exactly as to uploads.</param>
+    /// <param name="order">Places the imported notes in the caller's custom order.</param>
     public ImportController(
         AppDbContext db,
         IMediaStorage storage,
         NoteMediaProcessor processor,
         IRealtimeNotifier notifier,
-        IOptions<MediaOptions> options)
+        IOptions<MediaOptions> options,
+        NoteOrderService order)
     {
+        _order = order;
         _db = db;
         _storage = storage;
         _processor = processor;
@@ -188,11 +192,25 @@ public class ImportController : ControllerBase
         // an import can never leave files the database knows nothing about.
         var writtenFolders = new List<Guid>();
 
+        // The imported notes go on top of the caller's custom order as one block, arranged as they
+        // were in the archive (its keys say how; they are never stored, since they were made among
+        // someone's other notes). Notes from an archive made before custom order existed have none
+        // and follow, newest first.
+        var placed = archive.Notes
+            .OrderBy(n => n.SortKey is null)
+            .ThenBy(n => n.SortKey, StringComparer.Ordinal)
+            .ThenByDescending(n => n.UpdatedAtUtc)
+            .ToList();
+        var topKeys = await _order.TopKeysAsync(ownerId, placed.Count, ct);
+        var sortKeyOf = new Dictionary<NoteDto, string>(ReferenceEqualityComparer.Instance);
+        for (var i = 0; i < placed.Count; i++) sortKeyOf[placed[i]] = topKeys[i];
+
         try
         {
             foreach (var source in archive.Notes)
             {
                 var note = NewNote(source, ownerId, listIdMap, result);
+                note.UserStates.Single().SortKey = sortKeyOf[source];
                 _db.Notes.Add(note);
                 result.NotesImported++;
 

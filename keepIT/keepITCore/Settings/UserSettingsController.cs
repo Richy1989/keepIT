@@ -2,6 +2,7 @@ using keepITCore.Auth;
 using keepITCore.Data;
 using keepITCore.Infrastructure;
 using keepITCore.Infrastructure.Email;
+using keepITCore.Notes;
 using keepITCore.Service;
 using keepITCore.Settings.Dtos;
 using keepITCore.SignalR;
@@ -13,7 +14,7 @@ using Microsoft.Extensions.Options;
 namespace keepITCore.Settings
 {
     /// <summary>
-    /// Per-user UI settings (theme, accent color). One settings row per user, created lazily.
+    /// Per-user settings (theme, accent color, note order). One settings row per user, created lazily.
     /// Every action is scoped to the authenticated caller.
     /// </summary>
     [ApiController]
@@ -39,6 +40,7 @@ namespace keepITCore.Settings
         private readonly EmailOptions _emailOptions;
         private readonly IConfiguration _config;
         private readonly ILogger<UserSettingsController> _logger;
+        private readonly NoteOrderService _order;
 
         /// <summary>Injects the database context, the image storage service, the realtime notifier, and email.</summary>
         /// <param name="db">The EF Core context.</param>
@@ -48,6 +50,7 @@ namespace keepITCore.Settings
         /// <param name="emailOptions">Email settings, read to report whether SMTP is configured.</param>
         /// <param name="config">App configuration, read for <c>App:PublicBaseUrl</c>.</param>
         /// <param name="logger">Controller logger.</param>
+        /// <param name="order">Places the caller's notes when they turn on the custom order.</param>
         public UserSettingsController(
             AppDbContext db,
             ImageService imgService,
@@ -55,8 +58,10 @@ namespace keepITCore.Settings
             IEmailSender emailSender,
             IOptions<EmailOptions> emailOptions,
             IConfiguration config,
-            ILogger<UserSettingsController> logger)
+            ILogger<UserSettingsController> logger,
+            NoteOrderService order)
         {
+            _order = order;
             _db = db;
             _imgService = imgService;
             _notifier = notifier;
@@ -80,9 +85,13 @@ namespace keepITCore.Settings
             return Ok(ToDto(settings));
         }
 
-        /// <summary>Updates the caller's theme and accent color (upserts the row).</summary>
-        /// <param name="dto">The new settings. Id is ignored.</param>
-        /// <returns>200 with the saved settings, or 400 on an invalid theme/accent value.</returns>
+        /// <summary>
+        /// Updates the caller's theme, accent color and note order (upserts the row). Turning on the
+        /// custom order places every note that has no place in it yet, so the order the caller turns
+        /// on is the one they were looking at.
+        /// </summary>
+        /// <param name="dto">The new settings. Id is ignored; a null note order is left as it is.</param>
+        /// <returns>200 with the saved settings, or 400 on an invalid theme/accent/order value.</returns>
         [HttpPut]
         public async Task<ActionResult<UserSettingsDto>> UpdateUserSettings(UserSettingsDto dto)
         {
@@ -93,6 +102,8 @@ namespace keepITCore.Settings
                 ModelState.AddModelError(nameof(dto.Theme), $"Theme must be one of: {string.Join(", ", AllowedThemes)}.");
             if (!AllowedAccents.Contains(dto.GlobalAccentColor))
                 ModelState.AddModelError(nameof(dto.GlobalAccentColor), $"Accent must be one of: {string.Join(", ", AllowedAccents)}.");
+            if (dto.NoteOrder is not null && !NoteOrders.All.Contains(dto.NoteOrder))
+                ModelState.AddModelError(nameof(dto.NoteOrder), $"Note order must be one of: {string.Join(", ", NoteOrders.All)}.");
             if (!ModelState.IsValid)
                 return ValidationProblem(ModelState);
 
@@ -105,9 +116,21 @@ namespace keepITCore.Settings
 
             settings.Theme = dto.Theme;
             settings.GlobalAccentColor = dto.GlobalAccentColor;
+
+            var placed = 0;
+            if (dto.NoteOrder is { } order)
+            {
+                settings.NoteOrder = order;
+                if (order == NoteOrders.Custom) placed = await _order.EnsureKeysAsync(ownerId.Value);
+            }
+
             await _db.SaveChangesAsync();
             // Theme/accent are per-user but multi-device: the user's other open devices restyle live.
-            await _notifier.NotifyAsync(ownerId.Value, RealtimeResources.Settings);
+            // A changed order rearranges their grids too, and notes that just got a place carry it.
+            if (dto.NoteOrder is not null)
+                await _notifier.NotifyAsync(ownerId.Value, RealtimeResources.Settings, RealtimeResources.Notes);
+            else
+                await _notifier.NotifyAsync(ownerId.Value, RealtimeResources.Settings);
 
             return Ok(ToDto(settings));
         }
@@ -337,6 +360,7 @@ namespace keepITCore.Settings
             Id = s.Id,
             GlobalAccentColor = s.GlobalAccentColor,
             Theme = s.Theme,
+            NoteOrder = s.NoteOrder,
         };
     }
 }

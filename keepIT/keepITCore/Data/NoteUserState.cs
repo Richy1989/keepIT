@@ -27,4 +27,13 @@ public class NoteUserState
 
     /// <summary>This user's soft-delete (trash). Hidden until they restore or the owner purges it.</summary>
     public bool IsTrashed { get; set; }
+
+    /// <summary>
+    /// Where this note sits in this user's <em>custom</em> order (<see cref="UserSettings.NoteOrder"/>
+    /// = <c>"custom"</c>): a fractional key (<see cref="Notes.SortKeys"/>), compared ordinally,
+    /// lowest first. Per user, like the flags above, so each collaborator on a shared note arranges
+    /// their own grid. Every new row gets one at the top; rows from before custom order existed are
+    /// null until <see cref="Notes.NoteOrderService.EnsureKeysAsync"/> gives them one.
+    /// </summary>
+    public string? SortKey { get; set; }
 }

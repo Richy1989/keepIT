@@ -534,6 +534,9 @@ namespace keepITCore.Data.Migrations
                     b.Property<bool>("IsTrashed")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("SortKey")
+                        .HasColumnType("text");
+
                     b.HasKey("NoteId", "UserId");
 
                     b.HasIndex("UserId");
@@ -627,6 +630,13 @@ namespace keepITCore.Data.Migrations
                         .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
+
+                    b.Property<string>("NoteOrder")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("updated");
 
                     b.Property<Guid>("OwnerId")
                         .HasColumnType("uuid");

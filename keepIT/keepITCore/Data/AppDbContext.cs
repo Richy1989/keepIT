@@ -246,6 +246,9 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
             e.HasIndex(s => s.OwnerId).IsUnique();
             e.Property(s => s.GlobalAccentColor).HasMaxLength(32).IsRequired();
             e.Property(s => s.Theme).HasMaxLength(16).IsRequired();
+            // The default is also what rows from before the setting existed get (migration and the
+            // SQLite reconciler alike), so nobody's grid reorders on upgrade.
+            e.Property(s => s.NoteOrder).HasMaxLength(16).IsRequired().HasDefaultValue(NoteOrders.Updated);
 
             e.HasOne(s => s.Owner)
                 .WithMany()

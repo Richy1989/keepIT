@@ -30,6 +30,7 @@ public class NotesController : ControllerBase
     private readonly IMediaStorage _media;
     private readonly NoteContentWriter _writer;
     private readonly PublicLinkService _links;
+    private readonly NoteOrderService _order;
 
     /// <summary>Injects the database context, the realtime notifier, and the access resolver.</summary>
     /// <param name="db">The EF Core context.</param>
@@ -38,10 +39,12 @@ public class NotesController : ControllerBase
     /// <param name="media">Storage port, used to purge a deleted note's images.</param>
     /// <param name="writer">The content write path, shared with editable public links.</param>
     /// <param name="links">Says which of the caller's notes are published.</param>
+    /// <param name="order">The caller's custom note order.</param>
     public NotesController(
         AppDbContext db, IRealtimeNotifier notifier, NoteAccessService access, IMediaStorage media,
-        NoteContentWriter writer, PublicLinkService links)
+        NoteContentWriter writer, PublicLinkService links, NoteOrderService order)
     {
+        _order = order;
         _writer = writer;
         _links = links;
         _db = db;
@@ -52,7 +55,9 @@ public class NotesController : ControllerBase
 
     /// <summary>
     /// Lists the notes in the caller's grid (owned or shared with them), pinned first then most-
-    /// recently updated. The pin/archive/trash view is the caller's own; pass <paramref name="archived"/>
+    /// recently updated — or, when the caller's <c>noteOrder</c> setting is <c>"custom"</c>, pinned
+    /// first then by their <see cref="NoteDto.SortKey"/> (the grid, lists and archive; reminders
+    /// and trash keep their own order). The pin/archive/trash view is the caller's own; pass <paramref name="archived"/>
     /// or <paramref name="trashed"/> for those views, and one or more <c>listId</c> values to filter
     /// to notes in any of the caller's matching lists (union).
     /// </summary>
@@ -101,6 +106,15 @@ public class NotesController : ControllerBase
         if (reminders)
             states = states
                 .OrderBy(us => us.Note.Reminders.FirstOrDefault()?.RemindAtUtc ?? DateTime.MaxValue)
+                .ToList();
+        // The custom order is compared ordinally, in memory: a database sorts text by its locale.
+        else if (!trashed && await NoteOrderOfAsync(callerId.Value) == NoteOrders.Custom)
+            states = states
+                .OrderByDescending(us => us.IsPinned)
+                .ThenBy(us => us.SortKey is null) // not placed yet: after the placed ones
+                .ThenBy(us => us.SortKey, StringComparer.Ordinal)
+                .ThenByDescending(us => us.Note.UpdatedAtUtc)
+                .ThenBy(us => us.NoteId)
                 .ToList();
 
         var published = await _links.PublishedNoteIdsAsync(callerId.Value, states.Select(us => us.NoteId).ToList());
@@ -172,8 +186,14 @@ public class NotesController : ControllerBase
         foreach (var listId in await OwnedListIdsAsync(ownerId.Value, dto.ListIds))
             note.NoteLists.Add(new NoteList { NoteId = note.Id, ListId = listId, UserId = ownerId.Value });
 
-        // The owner's private view row — its existence puts the note in their grid.
-        note.UserStates.Add(new NoteUserState { NoteId = note.Id, UserId = ownerId.Value });
+        // The owner's private view row — its existence puts the note in their grid. A new note goes
+        // on top of their custom order too, as it does in the newest-first one.
+        note.UserStates.Add(new NoteUserState
+        {
+            NoteId = note.Id,
+            UserId = ownerId.Value,
+            SortKey = await _order.TopKeyAsync(ownerId.Value),
+        });
 
         _db.Notes.Add(note);
         try
@@ -259,7 +279,7 @@ public class NotesController : ControllerBase
         var state = await _db.NoteUserStates.FirstOrDefaultAsync(us => us.NoteId == id && us.UserId == callerId);
         if (state is null)
         {
-            state = new NoteUserState { NoteId = id, UserId = callerId.Value };
+            state = new NoteUserState { NoteId = id, UserId = callerId.Value, SortKey = await _order.TopKeyAsync(callerId.Value) };
             _db.NoteUserStates.Add(state);
         }
 
@@ -272,6 +292,47 @@ public class NotesController : ControllerBase
         await _notifier.NotifyAsync(callerId.Value, RealtimeResources.Notes, RealtimeResources.Lists);
         return Ok((await LoadDtoAsync(id, callerId.Value))!);
     }
+
+    /// <summary>
+    /// Moves a note in the caller's <em>own</em> custom order, between the notes it was dropped
+    /// between (see <see cref="MoveNoteDto"/>). Per user like pin/archive: read access suffices,
+    /// nobody else's grid changes, and the note's <see cref="Note.UpdatedAtUtc"/> stays as it was —
+    /// arranging a note is not editing it. Works whatever the caller's <c>noteOrder</c> is, so a
+    /// move queued while offline still lands after the setting changed.
+    /// </summary>
+    /// <param name="id">The note to move.</param>
+    /// <param name="dto">Its new neighbours.</param>
+    /// <returns>200 with the note (its new <see cref="NoteDto.SortKey"/>), or 404 if the caller has no access.</returns>
+    [HttpPut("{id:guid}/position")]
+    public async Task<ActionResult<NoteDto>> Move(Guid id, MoveNoteDto dto)
+    {
+        var callerId = User.GetUserId();
+        if (callerId is null) return Unauthorized();
+
+        if (await _access.ResolveAsync(id, callerId.Value) is null) return NotFound();
+
+        // A note the caller can reach but has no view row for (as SetState allows) gets one first:
+        // the move below reads the saved rows.
+        if (!await _db.NoteUserStates.AnyAsync(us => us.NoteId == id && us.UserId == callerId))
+        {
+            _db.NoteUserStates.Add(new NoteUserState { NoteId = id, UserId = callerId.Value });
+            await _db.SaveChangesAsync();
+        }
+
+        if (!await _order.MoveAsync(callerId.Value, id, dto.AfterNoteId, dto.BeforeNoteId)) return NotFound();
+
+        await _db.SaveChangesAsync();
+        // Per-user order: only the caller's own devices need to resync.
+        await _notifier.NotifyAsync(callerId.Value, RealtimeResources.Notes);
+        return Ok((await LoadDtoAsync(id, callerId.Value))!);
+    }
+
+    /// <summary>The caller's <see cref="UserSettings.NoteOrder"/>; <see cref="NoteOrders.Updated"/> before they have settings.</summary>
+    private async Task<string> NoteOrderOfAsync(Guid callerId) =>
+        await _db.UserSettings.AsNoTracking()
+            .Where(s => s.OwnerId == callerId)
+            .Select(s => s.NoteOrder)
+            .FirstOrDefaultAsync() ?? NoteOrders.Updated;
 
     /// <summary>
     /// Sets (or replaces) the caller's <em>private</em> reminder on a note. Like pin/archive/trash
