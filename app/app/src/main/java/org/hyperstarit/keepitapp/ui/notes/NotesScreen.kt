@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -87,6 +88,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -97,7 +99,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -248,6 +254,16 @@ fun NotesScreen(
     val shown = arranged?.takeIf { canArrange } ?: visible
     val pinned = if (showSections) shown.filter { it.isPinned } else emptyList()
     val others = if (showSections) shown.filter { !it.isPinned } else shown
+    // Where both groups have a label, dragging a note across the line pins or unpins it. While one
+    // is dragged and the group it could join is empty, strips stand in for that group: true for
+    // "drop here to pin", false for "drop here to unpin", null for none.
+    val dragged = draggingId?.let { id -> shown.firstOrNull { it.id == id } }
+    val dropZone: Boolean? = when {
+        !showSections || dragged == null -> null
+        !dragged.isPinned && pinned.isEmpty() -> true
+        dragged.isPinned && others.isEmpty() -> false
+        else -> null
+    }
 
     val selectedNotes = visible.filter { it.id in selectedIds }
     val selecting = selectedNotes.isNotEmpty()
@@ -614,19 +630,38 @@ fun NotesScreen(
             }
 
             val gridState = rememberLazyStaggeredGridState()
-            // Swaps two notes while one is dragged over the other, within one group: a pinned note
-            // and an unpinned one never trade places, as the sort would put them back.
+            // Swaps two notes while one is dragged over the other. Where the groups have labels,
+            // the dragged note takes the group of the one it passes (or of the empty group's strip),
+            // so it shows pinned or unpinned while still in the hand. Elsewhere (the archive) a
+            // pinned note and an unpinned one never trade places, as the sort would put them back.
             val reorderState = rememberReorderableLazyStaggeredGridState(gridState) { from, to ->
                 val list = arranged ?: return@rememberReorderableLazyStaggeredGridState
                 val a = list.indexOfFirst { it.id == noteIdOfKey(from.key) }
+                if (a < 0) return@rememberReorderableLazyStaggeredGridState
+                val zonePinned = dropZoneOfKey(to.key)
+                if (zonePinned != null) {
+                    arranged = list.toMutableList().apply { add(0, removeAt(a).copy(isPinned = zonePinned)) }
+                    return@rememberReorderableLazyStaggeredGridState
+                }
                 val b = list.indexOfFirst { it.id == noteIdOfKey(to.key) }
-                if (a < 0 || b < 0 || list[a].isPinned != list[b].isPinned) return@rememberReorderableLazyStaggeredGridState
-                arranged = list.toMutableList().apply { add(b, removeAt(a)) }
+                if (b < 0) return@rememberReorderableLazyStaggeredGridState
+                val pin = list[b].isPinned
+                if (list[a].isPinned != pin && !showSections) return@rememberReorderableLazyStaggeredGridState
+                arranged = list.toMutableList().apply { add(b, removeAt(a).copy(isPinned = pin)) }
+            }
+            // A strip for each column: Reorderable moves a note onto an item once the note covers
+            // that item's centre, which one strip across the whole grid would put between columns.
+            val lanes by remember { derivedStateOf { (gridState.layoutInfo.visibleItemsInfo.maxOfOrNull { it.lane } ?: 0) + 1 } }
+            // The strips appear above the notes as a drag starts; at the top of the grid, show it
+            // rather than keep the first note in place, which would leave them just out of view.
+            LaunchedEffect(dropZone) {
+                if (dropZone == true && gridState.firstVisibleItemIndex <= 1) gridState.scrollToItem(0)
             }
 
             /**
-             * The drag ended: sends the move if the note changed places in its group. One that
-             * didn't move was a long press, which selects, as it does in the other orders.
+             * The drag ended: sends the move if the note changed places, pinning or unpinning it
+             * first if it changed groups. One that didn't move was a long press, which selects, as
+             * it does in the other orders.
              */
             fun finishArranging() {
                 val id = draggingId
@@ -641,15 +676,17 @@ fun NotesScreen(
                     arranged = null
                     return
                 }
+                val crossed = visible.firstOrNull { it.id == id }?.let { it.isPinned != moved.isPinned } == true
                 val group = list.filter { it.isPinned == moved.isPinned }
                 val before = visible.filter { it.isPinned == moved.isPinned }.map { it.id }
-                if (group.map { it.id } == before) {
+                if (!crossed && group.map { it.id } == before) {
                     arranged = null
                     toggleSelected(id)
                     return
                 }
                 val at = group.indexOfFirst { it.id == id }
                 scope.launch {
+                    if (crossed) repo.setState(id, NoteStateDto(isPinned = moved.isPinned))
                     repo.moveNote(id, afterId = group.getOrNull(at - 1)?.id, beforeId = group.getOrNull(at + 1)?.id)
                     // The cache has the new order now, so the grid can go back to reading it.
                     arranged = null
@@ -658,7 +695,9 @@ fun NotesScreen(
 
             /**
              * A note in the grid: in the custom order one that can be picked up and dragged, with
-             * "Move earlier" and "Move later" for TalkBack, which can't drag.
+             * "Move earlier" and "Move later" for TalkBack, which can't drag, and past the line
+             * between the groups "Move to pinned" (the first of the others) and "Move to others"
+             * (the last of the pinned).
              */
             val gridCard: @Composable LazyStaggeredGridItemScope.(NoteDto, String) -> Unit = { note, key ->
                 if (!canArrange) {
@@ -697,6 +736,24 @@ fun NotesScreen(
                                                 true
                                             }
                                         },
+                                        if (showSections && !note.isPinned && at == 0) {
+                                            CustomAccessibilityAction("Move to pinned") {
+                                                scope.launch {
+                                                    repo.setState(note.id, NoteStateDto(isPinned = true))
+                                                    repo.moveNote(note.id, afterId = pinned.lastOrNull()?.id, beforeId = null)
+                                                }
+                                                true
+                                            }
+                                        } else null,
+                                        if (showSections && note.isPinned && at == group.lastIndex) {
+                                            CustomAccessibilityAction("Move to others") {
+                                                scope.launch {
+                                                    repo.setState(note.id, NoteStateDto(isPinned = false))
+                                                    repo.moveNote(note.id, afterId = null, beforeId = others.firstOrNull()?.id)
+                                                }
+                                                true
+                                            }
+                                        } else null,
                                     )
                                 },
                         ) {
@@ -748,16 +805,28 @@ fun NotesScreen(
                         ),
                         modifier = Modifier.fillMaxSize(),
                     ) {
+                        if (dropZone == true) {
+                            items(lanes, key = { "$DROP_TO_PIN$it" }) { lane ->
+                                ReorderableItem(reorderState, key = "$DROP_TO_PIN$lane") { DropStrip("Drop here to pin") }
+                            }
+                        }
+                        // One key per note whichever group it is in, so a note dragged across the
+                        // line stays the one being dragged.
                         if (pinned.isNotEmpty()) {
                             item(key = "label-pinned", span = StaggeredGridItemSpan.FullLine) {
                                 SectionLabel("PINNED", pinned.size)
                             }
-                            items(pinned, key = { "p-${it.id}" }) { note -> gridCard(note, "p-${note.id}") }
+                            items(pinned, key = { it.id }) { note -> gridCard(note, note.id) }
                             item(key = "label-others", span = StaggeredGridItemSpan.FullLine) {
                                 SectionLabel("OTHERS", others.size)
                             }
                         }
                         items(others, key = { it.id }) { note -> gridCard(note, note.id) }
+                        if (dropZone == false) {
+                            items(lanes, key = { "$DROP_TO_UNPIN$it" }) { lane ->
+                                ReorderableItem(reorderState, key = "$DROP_TO_UNPIN$lane") { DropStrip("Drop here to unpin") }
+                            }
+                        }
                         // Below the last note, as on the web, rather than in the top bar: that is
                         // full already, and emptying the trash is rare enough to earn a scroll.
                         // Hidden while searching, where "all" would be ambiguous, and while
@@ -1261,8 +1330,48 @@ private fun SyncStatusStrip(isOnline: Boolean, problem: SyncProblem?, pending: I
     }
 }
 
-/** The note id a grid item's key stands for: pinned notes are keyed `p-<id>`; labels stand for none. */
-private fun noteIdOfKey(key: Any): String? = (key as? String)?.removePrefix("p-")
+/** The note id a grid item's key stands for: a note is keyed by its id; labels and strips stand for none (no note has their key). */
+private fun noteIdOfKey(key: Any): String? = key as? String
+
+/** The key prefixes of the strips (one per column) that stand in for an empty group while a note is dragged. */
+private const val DROP_TO_PIN = "drop-to-pin-"
+private const val DROP_TO_UNPIN = "drop-to-unpin-"
+
+/** Whether a grid item's key is a strip that pins (true) or unpins (false) a note dropped on it. */
+private fun dropZoneOfKey(key: Any): Boolean? = when {
+    key !is String -> null
+    key.startsWith(DROP_TO_PIN) -> true
+    key.startsWith(DROP_TO_UNPIN) -> false
+    else -> null
+}
+
+/**
+ * Where a dragged note can join a group that has no notes yet: a dashed outline the width of a
+ * column, one in each. The note joins as soon as it covers one, as it would pass a note of that
+ * group, and the strips give way to the group's label.
+ */
+@Composable
+private fun DropStrip(text: String) {
+    val outline = KeepItColors.AccentInk
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .drawBehind {
+                drawRoundRect(
+                    color = outline,
+                    cornerRadius = CornerRadius(12.dp.toPx()),
+                    style = Stroke(
+                        width = 2.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 6.dp.toPx())),
+                    ),
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text = text, color = KeepItColors.TextMuted, fontSize = 14.sp)
+    }
+}
 
 @Composable
 private fun SectionLabel(text: String, count: Int) {

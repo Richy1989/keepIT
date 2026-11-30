@@ -53,7 +53,7 @@ internal fun NoteOrderSheet(
             OrderOption(
                 label = "Custom order",
                 hint = if (customSupported) {
-                    "Long-press a note and drag it where you want it"
+                    "Long-press a note and drag it where you want it, or across the line to pin or unpin it"
                 } else {
                     "Needs keepIT server 1.7 or newer. Ask whoever runs your server to update it."
                 },

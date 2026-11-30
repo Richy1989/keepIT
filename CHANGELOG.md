@@ -3,6 +3,14 @@
 What changed in each keepIT release, for people running the server and for users of the Android
 app. Earlier versions are on the [releases page](https://github.com/Richy1989/keepIT/releases).
 
+## Unreleased
+
+### 🔧 Improvements
+
+- In custom order, dragging a note across the line between Pinned and Others pins or unpins it, at
+  the place you drop it. When nothing is pinned yet, a "Drop here to pin" strip appears while you
+  drag. Web and Android (#66).
+
 ## 1.7.0
 
 ### ✨ New Features

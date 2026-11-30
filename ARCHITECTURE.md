@@ -1273,6 +1273,17 @@ their own order in either mode.
   Reorderable's long press in the staggered grid: in the custom order the drag handle owns the
   long press, so a long press that doesn't move still selects, from one gesture detector rather
   than two fighting over it. TalkBack gets "Move earlier" and "Move later" instead.
+- **Dragging across the Pinned/Others line pins or unpins.** Only where both headings are drawn
+  (the main grid and lists, not while searching); in the archive a pin still sorts first with no
+  heading, so a note stays in its group there. It needs nothing new from the server: the client
+  sends the pin change it already has (`PATCH api/notes/{id}/state`), then the move between the
+  drop's neighbours in the group it joined. The web chains the two in one mutation so they can't
+  race; Android queues `SetState` then `MoveNote`, which works offline and standalone like any
+  other pair of ops. With no pinned notes there is nothing to drop among, so during a drag a strip
+  ("Drop here to pin", or "to unpin" when every note is pinned) stands in for the empty group. On
+  Android it is one strip per column, because Reorderable moves a note onto an item only once the
+  note covers that item's centre. The keyboard and TalkBack cross too: Alt+Shift+arrow past the
+  end of a group, and "Move to pinned" / "Move to others" on the notes beside the line.
 - **Export/import:** `NoteDto.sortKey` travels in the archive like `isPinned`. Import never stores
   it — the keys were made among someone's other notes — but uses it to put the imported notes on
   top as one block, in the order they had (archives from before 1.7: newest first).
