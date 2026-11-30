@@ -1,0 +1,1 @@
+In custom order, drag a note across the line between Pinned and Others to pin or unpin it, right where you drop it. When nothing is pinned yet, a "Drop here to pin" strip appears while you drag. Works offline and without a server too.
