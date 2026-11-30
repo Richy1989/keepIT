@@ -53,8 +53,9 @@ export interface Neighbours {
 
 /**
  * The neighbours of `movedId` once it is dropped on `side` of `targetId` in `notes` (one section of
- * the grid, in reading order). Null when the drop changes nothing: onto itself, or into the place it
- * already has.
+ * the grid, in reading order). The moved note may come from the other section (a drag across the
+ * Pinned/Others line), in which case it isn't in `notes`. Null when the drop changes nothing: onto
+ * itself, or into the place it already has.
  */
 export function dropNeighbours(
   notes: readonly NoteDto[],
@@ -66,10 +67,10 @@ export function dropNeighbours(
   const from = notes.findIndex((n) => n.id === movedId);
   const rest = notes.filter((n) => n.id !== movedId);
   const target = rest.findIndex((n) => n.id === targetId);
-  if (from < 0 || target < 0) return null;
+  if (target < 0) return null;
 
   const slot = side === 'before' ? target : target + 1;
-  if (slot === from) return null; // the place it already has
+  if (slot === from) return null; // the place it already has (never, coming from the other section)
 
   return {
     afterNoteId: slot > 0 ? rest[slot - 1].id : null,

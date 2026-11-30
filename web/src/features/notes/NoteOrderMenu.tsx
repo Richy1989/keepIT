@@ -47,7 +47,7 @@ export function NoteOrderMenu({ order, onChange }: { order: NoteOrder; onChange:
           role="tooltip"
           className="pointer-events-none absolute right-0 top-full z-30 mt-2 hidden w-64 rounded-lg border border-border-subtle bg-elevated px-3 py-2 text-xs text-text-muted elev-panel peer-hover:block peer-focus-visible:block"
         >
-          Drag a note to move it, or focus it and press Alt+Shift+arrow keys.
+          Drag a note to move it, or across the line to pin or unpin it. With the keyboard, focus it and press Alt+Shift+arrow keys.
         </span>
       )}
 

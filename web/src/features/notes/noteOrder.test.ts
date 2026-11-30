@@ -109,6 +109,13 @@ describe('dropNeighbours', () => {
     expect(dropNeighbours(section, a.id, d.id, 'after')).toEqual({ afterNoteId: d.id, beforeNoteId: null });
   });
 
+  it('places a note coming from the other section', () => {
+    const outsider = note();
+    expect(dropNeighbours(section, outsider.id, a.id, 'before')).toEqual({ afterNoteId: null, beforeNoteId: a.id });
+    expect(dropNeighbours(section, outsider.id, b.id, 'after')).toEqual({ afterNoteId: b.id, beforeNoteId: c.id });
+    expect(dropNeighbours(section, outsider.id, d.id, 'after')).toEqual({ afterNoteId: d.id, beforeNoteId: null });
+  });
+
   it('changes nothing for a drop onto itself or back into its own place', () => {
     expect(dropNeighbours(section, b.id, b.id, 'after')).toBeNull();
     expect(dropNeighbours(section, b.id, a.id, 'after')).toBeNull();

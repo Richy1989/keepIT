@@ -3,6 +3,7 @@ import {
   closestCenter,
   DndContext,
   DragOverlay,
+  MeasuringStrategy,
   MouseSensor,
   TouchSensor,
   useDraggable,
@@ -60,10 +61,24 @@ function EmptyTrashPrompt({ notes }: { notes: NoteDto[] }) {
   );
 }
 
-/** The two groups a note can be dragged within; a drag never crosses from one to the other. */
+/**
+ * The two groups of a grid. Where both have a heading (the main grid and lists), a note dragged
+ * from one into the other is pinned or unpinned as well as moved; elsewhere it stays in its own.
+ */
 type SectionName = 'pinned' | 'others';
 
-/** A drag in progress: the note being moved, and the card and side it would land on. */
+/**
+ * The drop ids of the strips shown during a drag when the group a note could join is empty, so the
+ * first note can still be dragged in. Note ids are GUIDs, so these never collide with one.
+ */
+const DROP_ZONE: Record<SectionName, string> = { pinned: 'drop-zone:pinned', others: 'drop-zone:others' };
+const zoneSection = (id: string): SectionName | null =>
+  id === DROP_ZONE.pinned ? 'pinned' : id === DROP_ZONE.others ? 'others' : null;
+
+/**
+ * A drag in progress: the note being moved, and the card (or empty group's strip) and side it would
+ * land on.
+ */
 interface DragState {
   id: string;
   overId: string | null;
@@ -73,7 +88,7 @@ interface DragState {
 /**
  * The masonry grid. Splits pinned vs. others in the default active view. In the custom order the
  * cards can be dragged into place (mouse, or a long press on touch) or moved with Alt+Shift+arrow
- * keys; see features/notes/noteOrder.ts.
+ * keys, and across the Pinned/Others line to pin or unpin; see features/notes/noteOrder.ts.
  */
 export function NotesGrid({
   filter,
@@ -152,45 +167,76 @@ export function NotesGrid({
   }
 
   const showSections = filter.view === 'active' && !search;
-  // The archive has no "Pinned" heading, but a pin still sorts first there, so pinned and other
-  // notes are separate drag groups in every view that follows the order: a note dropped among the
-  // other group would be put back by the sort.
   const pinned = notes.filter((n) => n.isPinned);
   const others = notes.filter((n) => !n.isPinned);
   const sections: Record<SectionName, NoteDto[]> = { pinned, others };
-  const sectionOf = (id: string): SectionName => (pinned.some((n) => n.id === id) ? 'pinned' : 'others');
+  const sectionOf = (id: string): SectionName => zoneSection(id) ?? (pinned.some((n) => n.id === id) ? 'pinned' : 'others');
   const showOrder = followsOrder(filter.view);
   const canArrange = showOrder && order === 'custom' && !search;
+  // Crossing the line pins or unpins, which only makes sense where the line is drawn. The archive
+  // has no "Pinned" heading, but a pin still sorts first there, so there a note stays in its group:
+  // dropped among the others it would be put back by the sort.
+  const crossGroups = showSections;
   const dragged = drag ? notes.find((n) => n.id === drag.id) : undefined;
+  // While a note is dragged and the group it could join is empty, a strip stands in for that group.
+  const zone: SectionName | null =
+    crossGroups && drag
+      ? sectionOf(drag.id) === 'others'
+        ? pinned.length === 0 ? 'pinned' : null
+        : others.length === 0 ? 'others' : null
+      : null;
 
-  /** Sends a move, if it changes anything, and says what happened for screen readers. */
-  const moveTo = (id: string, targetId: string, side: DropSide) => {
-    const list = sections[sectionOf(id)];
-    const neighbours = dropNeighbours(list, id, targetId, side);
+  /**
+   * Sends a move into `into`, on `side` of `targetId` (null: into the empty group), if it changes
+   * anything, and says what happened for screen readers. Into the other group, it pins or unpins.
+   */
+  const moveTo = (id: string, into: SectionName, targetId: string | null, side: DropSide) => {
+    const list = sections[into];
+    const neighbours = targetId ? dropNeighbours(list, id, targetId, side) : { afterNoteId: null, beforeNoteId: null };
     if (!neighbours) return false;
-    move.mutate({ id, ...neighbours });
-    const target = list.find((n) => n.id === targetId);
-    setAnnouncement(`Moved ${side} ${target?.title || 'an untitled note'}.`);
+    const crossing = into !== sectionOf(id);
+    move.mutate({ id, ...neighbours, ...(crossing && { isPinned: into === 'pinned' }) });
+    const target = targetId ? list.find((n) => n.id === targetId) : undefined;
+    const where = target ? `moved ${side} ${target.title || 'an untitled note'}` : '';
+    setAnnouncement(
+      crossing
+        ? `${into === 'pinned' ? 'Pinned' : 'Unpinned'}${where ? ` and ${where}` : ''}.`
+        : `${where.charAt(0).toUpperCase()}${where.slice(1)}.`,
+    );
     return true;
   };
 
-  /** Alt+Shift+arrow on a focused card: one place earlier or later in its group. */
+  /**
+   * Alt+Shift+arrow on a focused card: one place earlier or later in its group, or past the line
+   * into the other group (last of the pinned, first of the others) where crossing is allowed.
+   */
   const moveByKey = (id: string, step: -1 | 1) => {
-    const list = sections[sectionOf(id)];
+    const from = sectionOf(id);
+    const list = sections[from];
     const at = list.findIndex((n) => n.id === id);
     const target = list[at + step];
-    if (!target) return;
+    if (target) {
+      refocus.current = id;
+      moveTo(id, from, target.id, step < 0 ? 'before' : 'after');
+      return;
+    }
+    // Up out of the pinned or down out of the others: there is nothing that way.
+    if (!crossGroups || (from === 'pinned' ? step < 0 : step > 0)) return;
     refocus.current = id;
-    moveTo(id, target.id, step < 0 ? 'before' : 'after');
+    if (from === 'others') moveTo(id, 'pinned', pinned.at(-1)?.id ?? null, 'after');
+    else moveTo(id, 'others', others[0]?.id ?? null, 'before');
   };
 
   const onDragMove = ({ active, over }: DragMoveEvent) => {
     const id = String(active.id);
     const rect = active.rect.current.translated;
     let next: DragState = { id, overId: null, side: 'after' };
-    if (over && rect && over.id !== active.id && sectionOf(String(over.id)) === sectionOf(id)) {
+    const overId = over ? String(over.id) : null;
+    if (over && overId && zoneSection(overId)) {
+      next = { id, overId, side: 'after' };
+    } else if (over && overId && rect && overId !== id && (crossGroups || sectionOf(overId) === sectionOf(id))) {
       const side: DropSide = rect.top + rect.height / 2 < over.rect.top + over.rect.height / 2 ? 'before' : 'after';
-      next = { id, overId: String(over.id), side };
+      next = { id, overId, side };
     }
     // Only a change re-renders: this runs on every pointer move.
     setDrag((d) => (d && d.overId === next.overId && d.side === next.side ? d : next));
@@ -205,6 +251,7 @@ export function NotesGrid({
       {showSections && pinned.length > 0 && (
         <Section label="Pinned" notes={pinned} columnCount={columnCount} onOpen={onOpen} onOpenList={onOpenList} arrange={arrange} />
       )}
+      {zone === 'pinned' && <DropZone id={DROP_ZONE.pinned} label="Drop here to pin" active={drag?.overId === DROP_ZONE.pinned} />}
       <Section
         label={showSections && pinned.length > 0 ? 'Others' : undefined}
         notes={showSections ? others : notes}
@@ -213,6 +260,7 @@ export function NotesGrid({
         onOpenList={onOpenList}
         arrange={arrange}
       />
+      {zone === 'others' && <DropZone id={DROP_ZONE.others} label="Drop here to unpin" active={drag?.overId === DROP_ZONE.others} />}
     </>
   );
 
@@ -230,11 +278,17 @@ export function NotesGrid({
         <DndContext
           sensors={sensors}
           collisionDetection={closestCenter}
+          // The empty group's strip appears once a drag starts and moves the cards below it, so the
+          // drop targets are measured again during the drag rather than only at its start.
+          measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
           onDragStart={({ active }) => setDrag({ id: String(active.id), overId: null, side: 'after' })}
           onDragMove={onDragMove}
           onDragCancel={() => setDrag(null)}
           onDragEnd={() => {
-            if (drag?.overId) moveTo(drag.id, drag.overId, drag.side);
+            if (drag?.overId) {
+              const into = sectionOf(drag.overId);
+              moveTo(drag.id, into, zoneSection(drag.overId) ? null : drag.overId, drag.side);
+            }
             suppressClick.current = true;
             setTimeout(() => (suppressClick.current = false), 0);
             setDrag(null);
@@ -334,6 +388,25 @@ function Section({
         ))}
       </div>
     </section>
+  );
+}
+
+/**
+ * Where a dragged note can join a group that has no notes yet: dropped here it is pinned (or
+ * unpinned) and placed first.
+ */
+function DropZone({ id, label, active }: { id: string; label: string; active: boolean }) {
+  const { setNodeRef } = useDroppable({ id });
+  return (
+    <div
+      ref={setNodeRef}
+      className={cn(
+        'grid h-16 place-items-center rounded-note border-2 border-dashed text-sm transition-colors',
+        active ? 'border-accent-ink bg-overlay-hover text-text' : 'border-border-strong text-text-muted',
+      )}
+    >
+      {label}
+    </div>
   );
 }
 

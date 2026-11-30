@@ -303,26 +303,48 @@ export function useNoteOrder(): { order: NoteOrder; setOrder: (order: NoteOrder)
  * notes of its section, as the grid showed them). The card moves at once with the key the server
  * will most likely make, and back if the move fails; when the key can't be predicted (a neighbour
  * without one yet) it waits for the server's answer.
+ *
+ * A note dragged across the Pinned/Others line also takes the group it was dropped in: `isPinned`
+ * pins or unpins it first, then the move places it, one request after the other so the two can't
+ * race (pinning a note that has no per-user row yet makes one).
  */
 export function useMoveNote() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, ...neighbours }: { id: string } & Neighbours) => {
+    mutationFn: async ({
+      id,
+      isPinned,
+      afterNoteId,
+      beforeNoteId,
+    }: { id: string; isPinned?: boolean } & Neighbours) => {
+      if (isPinned !== undefined) {
+        const pinned = await api.PATCH('/api/notes/{id}/state', {
+          params: { path: { id } },
+          body: { isPinned },
+        });
+        if (pinned.error || !pinned.data) throw new Error('Failed to move the note.');
+      }
       const { data, error } = await api.PUT('/api/notes/{id}/position', {
         params: { path: { id } },
-        body: neighbours,
+        body: { afterNoteId, beforeNoteId },
       });
       if (error || !data) throw new Error('Failed to move the note.');
       return data;
     },
-    onMutate: async ({ id, afterNoteId, beforeNoteId }) => {
+    onMutate: async ({ id, isPinned, afterNoteId, beforeNoteId }) => {
       await qc.cancelQueries({ queryKey: [NOTES_KEY] });
       const snapshot = snapshotNotes(qc);
       const current = findCachedNote(qc, id);
       const after = afterNoteId ? findCachedNote(qc, afterNoteId) : undefined;
       const before = beforeNoteId ? findCachedNote(qc, beforeNoteId) : undefined;
       const sortKey = predictSortKey(after, before);
-      if (current && sortKey) reconcileNote(qc, id, { ...current, sortKey });
+      if (current && (sortKey || isPinned !== undefined)) {
+        reconcileNote(qc, id, {
+          ...current,
+          sortKey: sortKey ?? current.sortKey,
+          isPinned: isPinned ?? current.isPinned,
+        });
+      }
       return { snapshot };
     },
     onError: (_e, _v, ctx) => ctx && restoreNotes(qc, ctx.snapshot),
