@@ -1,5 +1,7 @@
 package org.hyperstarit.keepitapp.ui.notes
 
+import android.content.Context
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -44,6 +46,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SyncProblem as SyncProblemIcon
 import androidx.compose.material.icons.outlined.GridView
@@ -105,6 +108,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -126,6 +130,8 @@ import org.hyperstarit.keepitapp.data.ServerFeatures
 import org.hyperstarit.keepitapp.data.ServerVersions
 import org.hyperstarit.keepitapp.data.SessionState
 import org.hyperstarit.keepitapp.data.UserDto
+import org.hyperstarit.keepitapp.data.shareSubject
+import org.hyperstarit.keepitapp.data.shareText
 import org.hyperstarit.keepitapp.data.offline.SyncProblem
 import org.hyperstarit.keepitapp.data.offline.SyncStatus
 import org.hyperstarit.keepitapp.data.offline.followsNoteOrder
@@ -229,6 +235,7 @@ fun NotesScreen(
     // Multi-select: the selected notes' ids, saved so a rotation keeps the selection. The sheets
     // act on it live; [selectionEdited] records whether one changed anything, since closing a
     // sheet that did ends the selection and closing one that didn't leaves it be.
+    val context = LocalContext.current
     var selectedIds by rememberSaveable(stateSaver = IdSetSaver) { mutableStateOf(emptySet<String>()) }
     var colorSheetOpen by remember { mutableStateOf(false) }
     var listsSheetOpen by remember { mutableStateOf(false) }
@@ -489,6 +496,7 @@ fun NotesScreen(
                         },
                         onColor = { colorSheetOpen = true },
                         onLists = { listsSheetOpen = true },
+                        onShare = { shareNotes(context, selectedNotes) },
                         onArchive = {
                             val archive = selectedNotes.any { !it.isArchived }
                             val changed = selectedNotes.filter { it.isArchived != archive }.map { it.id }
@@ -1121,6 +1129,7 @@ private fun SelectionTopBar(
     onPin: () -> Unit,
     onColor: () -> Unit,
     onLists: () -> Unit,
+    onShare: () -> Unit,
     onArchive: () -> Unit,
     onTrash: () -> Unit,
     onRestore: () -> Unit,
@@ -1169,6 +1178,15 @@ private fun SelectionTopBar(
                 IconButton(onClick = onLists) {
                     Icon(Icons.AutoMirrored.Outlined.Label, contentDescription = "Lists", tint = KeepItColors.TextMuted)
                 }
+                // Disabled when every selected note is empty: there would be nothing to send.
+                val shareable = shareText(notes).isNotBlank()
+                IconButton(onClick = onShare, enabled = shareable) {
+                    Icon(
+                        Icons.Filled.Share,
+                        contentDescription = "Share",
+                        tint = if (shareable) KeepItColors.TextMuted else KeepItColors.TextFaint,
+                    )
+                }
                 IconButton(onClick = onTrash) {
                     Icon(Icons.Filled.Delete, contentDescription = "Move to trash", tint = KeepItColors.TextMuted)
                 }
@@ -1196,6 +1214,25 @@ private fun SelectionTopBar(
                 }
             }
         },
+    )
+}
+
+/**
+ * Hands the selected notes' content to the OS share sheet (WhatsApp, email, …) as plain text
+ * ([shareText]). Not to be confused with [ShareSheet], which shares a note with another keepIT user.
+ * The selection stays, so backing out of the chooser loses nothing.
+ */
+private fun shareNotes(context: Context, notes: List<NoteDto>) {
+    val text = shareText(notes)
+    if (text.isBlank()) return
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+        shareSubject(notes)?.let { putExtra(Intent.EXTRA_SUBJECT, it) }
+    }
+    context.startActivity(
+        Intent.createChooser(send, if (notes.size == 1) "Share note" else "Share notes")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
     )
 }
 

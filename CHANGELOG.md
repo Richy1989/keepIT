@@ -3,6 +3,13 @@
 What changed in each keepIT release, for people running the server and for users of the Android
 app. Earlier versions are on the [releases page](https://github.com/Richy1989/keepIT/releases).
 
+## Unreleased
+
+### ✨ New Features
+
+- Share notes to other apps — select one or more notes and tap Share to send their text (title,
+  body and checklist) to WhatsApp, email or any app Android offers. Android.
+
 ## 1.7.1
 
 ### 🔧 Improvements
