@@ -1,0 +1,1 @@
+Share notes to other apps: select one or more notes and tap Share to send their text (title, body and checklist) to WhatsApp, email or any app on your phone. Works offline and without a server too.
