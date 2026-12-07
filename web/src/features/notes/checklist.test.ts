@@ -13,6 +13,7 @@ import {
   newItemIndentAfter,
   normalizeIndents,
   parentIndexOf,
+  rowsToSave,
   setItemChecked,
   setItemIndent,
   splitPastedRow,
@@ -328,5 +329,19 @@ describe('switchNoteType', () => {
 
   it('stays off for a text that does not fit a checklist', () => {
     expect(switchNoteType('Text', 'a'.repeat(MAX_CHECKLIST_ITEM_TEXT + 1), [])).toBeNull();
+  });
+});
+
+describe('rowsToSave', () => {
+  const row = (text: string, order: number) => ({ id: `i${order}`, text, isChecked: false, indent: 0, order });
+
+  it('keeps an empty row between filled ones and drops the empty rows at the end', () => {
+    const saved = rowsToSave([row(' Milk ', 0), row('', 1), row('  ', 2), row('Eggs', 3), row('', 4), row(' ', 5)]);
+    expect(saved.map((r) => r.text)).toEqual(['Milk', '', '', 'Eggs']);
+    expect(saved.map((r) => r.order)).toEqual([0, 1, 2, 3]);
+  });
+
+  it('saves a list of nothing but empty rows as no rows', () => {
+    expect(rowsToSave([row('', 0), row(' ', 1)])).toEqual([]);
   });
 });

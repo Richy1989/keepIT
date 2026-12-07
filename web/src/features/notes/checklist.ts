@@ -341,6 +341,21 @@ export function checklistFromText(text: string): { text: string; isChecked: bool
 }
 
 /**
+ * The rows a checklist editor saves: each text trimmed and the order renumbered. An empty row
+ * **between** filled ones is kept, so a list can hold a blank box to fill in later; only the empty
+ * rows at the end are dropped, which are an Enter pressed once too often. A list of nothing but
+ * empty rows saves as no rows.
+ *
+ * The Android editor's `rowsToSave` (`data/Checklist.kt`) is the same rule.
+ */
+export function rowsToSave(items: ChecklistItemDto[]): ChecklistItemDto[] {
+  const rows = items.map((item) => ({ ...item, text: item.text.trim() }));
+  let end = rows.length;
+  while (end > 0 && rows[end - 1].text === '') end--;
+  return rows.slice(0, end).map((item, order) => ({ ...item, order }));
+}
+
+/**
  * What switching a checklist to a text note makes of its items: **each item a line**, in the
  * list's own (stored) order, so text that became a list comes back as it was written. The ticks
  * are not kept: a ticked item is a plain line where it stands. Empty items make no lines.

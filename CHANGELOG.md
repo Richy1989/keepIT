@@ -9,6 +9,8 @@ app. Earlier versions are on the [releases page](https://github.com/Richy1989/ke
 
 - A long checklist item showed its end, where the cursor had last been, instead of its first words
   — fixed: a row you are not editing now always shows from the start. Web and Android.
+- An empty checklist item was deleted when the note was saved, so a list could not keep a box to
+  fill in later — fixed: only empty items at the end of the list are removed now. Web and Android.
 
 ## 1.8.0
 

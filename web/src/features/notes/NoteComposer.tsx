@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useCreateNote } from './queries';
 import { noteColor } from './palette';
 import { ChecklistEditor } from './ChecklistEditor';
-import { switchNoteType } from './checklist';
+import { rowsToSave, switchNoteType } from './checklist';
 import { BackgroundPicker, NoteTile } from './BackgroundPicker';
 import { NOTE_BACKGROUNDS } from './backgroundImages';
 import { ColorPicker } from '../../components/ColorPicker';
@@ -81,9 +81,7 @@ export function NoteComposer({ defaultListIds }: { defaultListIds: string[] }) {
   }
 
   function save() {
-    const cleanItems = items
-      .filter((i) => i.text.trim())
-      .map((i, idx) => ({ ...i, text: i.text.trim(), order: idx }));
+    const cleanItems = rowsToSave(items);
     // Images alone are enough to make a note worth saving, even with no text at all.
     const hasContent = Boolean(title.trim() || body.trim() || cleanItems.length || queued.length);
     if (!hasContent) {

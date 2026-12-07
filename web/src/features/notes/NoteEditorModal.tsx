@@ -3,7 +3,7 @@ import { useSetNoteLists, useUpdateNote } from './queries';
 import { useRevokeShare } from './shareQueries';
 import { noteColor } from './palette';
 import { ChecklistEditor } from './ChecklistEditor';
-import { checklistSections, indentOf, switchNoteType } from './checklist';
+import { checklistSections, indentOf, rowsToSave, switchNoteType } from './checklist';
 import { TickedHeader } from './TickedHeader';
 import { Markdown } from './Markdown';
 import { MarkdownToolbar } from './MarkdownToolbar';
@@ -133,9 +133,7 @@ export function NoteEditorModal({ note, onClose }: { note: NoteDto; onClose: () 
   useFocusTrap(panelRef, !showShare && !confirmLeave && lightbox === null);
 
   function save() {
-    const cleanItems = items
-      .filter((i) => i.text.trim())
-      .map((i, idx) => ({ ...i, text: i.text.trim(), order: idx }));
+    const cleanItems = rowsToSave(items);
 
     // Both sides are compared and saved, whatever `type` is. The Text ↔ Checklist switch converts
     // one into the other and empties the side it leaves (`switchNoteType`), so a switched note
