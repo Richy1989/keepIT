@@ -3,6 +3,13 @@
 What changed in each keepIT release, for people running the server and for users of the Android
 app. Earlier versions are on the [releases page](https://github.com/Richy1989/keepIT/releases).
 
+## Unreleased
+
+### 🐛 Fixes
+
+- A long checklist item showed its end, where the cursor had last been, instead of its first words
+  — fixed: a row you are not editing now always shows from the start. Web and Android.
+
 ## 1.8.0
 
 ### ✨ New Features

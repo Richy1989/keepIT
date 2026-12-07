@@ -455,7 +455,12 @@ export function ChecklistEditor({
             update(stored, { text: e.target.value });
             setTyping(stored);
           }}
-          onBlur={() => setTyping(null)}
+          onBlur={(e) => {
+            setTyping(null);
+            // A long row is one scrolling line: once it isn't being edited, show it from its first
+            // word rather than from wherever the caret left it.
+            e.currentTarget.scrollLeft = 0;
+          }}
           onPaste={(e) => {
             // One line is the browser's to paste, and a copied picture is the note's to attach
             // (the composer and the editor take it from the same event, further up).
