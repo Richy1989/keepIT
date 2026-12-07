@@ -100,6 +100,19 @@ fun checklistFromText(text: String): List<TextItem>? {
 }
 
 /**
+ * The rows a checklist editor saves: each text trimmed and the order renumbered. An empty row
+ * **between** filled ones is kept, so a list can hold a blank box to fill in later; only the empty
+ * rows at the end are dropped, which are an Enter pressed once too often. A list of nothing but
+ * empty rows saves as no rows.
+ *
+ * The web client's `rowsToSave` (`checklist.ts`) is the same rule.
+ */
+fun List<ChecklistItemDto>.rowsToSave(): List<ChecklistItemDto> =
+    map { it.copy(text = it.text.trim()) }
+        .dropLastWhile { it.text.isEmpty() }
+        .mapIndexed { index, item -> item.copy(order = index) }
+
+/**
  * What switching a checklist to a text note makes of its items: **each item a line**, in the
  * list's own (home) order, so text that became a list comes back as it was written. The ticks are
  * not kept: a ticked item is a plain line where it stands. Empty items make no lines.

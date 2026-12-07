@@ -143,6 +143,7 @@ import org.hyperstarit.keepitapp.data.checklistFromText
 import org.hyperstarit.keepitapp.data.mergeChecklist
 import org.hyperstarit.keepitapp.data.newChecklistRowId
 import org.hyperstarit.keepitapp.data.offline.changedFields
+import org.hyperstarit.keepitapp.data.rowsToSave
 import org.hyperstarit.keepitapp.data.splitPastedRow
 import org.hyperstarit.keepitapp.data.suggestFromChecked
 import org.hyperstarit.keepitapp.data.textFromChecklist
@@ -541,16 +542,16 @@ fun EditorScreen(
     }
 
     fun buildChecklist(): List<ChecklistItemDto> = items
-        .filter { it.text.isNotBlank() }
         .mapIndexed { index, item ->
             ChecklistItemDto(
                 id = item.id,
-                text = item.text.trim(),
+                text = item.text,
                 isChecked = item.isChecked,
                 indent = item.indent,
                 order = index,
             )
         }
+        .rowsToSave()
 
     // One serialized save path. Persisting is local + instant (offline outbox), so it's cheap to run
     // often — on every edit (debounced) and whenever the app is backgrounded, not only on close.
@@ -1696,18 +1697,8 @@ private fun NoteDto.asSaved() = UpdateNoteDto(
     checklistItems = checklistItems.asSavedRows(),
 )
 
-/** Checklist rows as the editor would send them: in stored order, blank ones dropped, text trimmed. */
-private fun List<ChecklistItemDto>.asSavedRows() = sortedBy { it.order }
-    .filter { it.text.isNotBlank() }
-    .mapIndexed { index, item ->
-        ChecklistItemDto(
-            id = item.id,
-            text = item.text.trim(),
-            isChecked = item.isChecked,
-            indent = item.indent,
-            order = index,
-        )
-    }
+/** Checklist rows as the editor would send them: in stored order, as [rowsToSave] leaves them. */
+private fun List<ChecklistItemDto>.asSavedRows() = sortedBy { it.order }.rowsToSave()
 
 /**
  * The line under the editor's title: "Edited Oct 22", then, on a shared note, the people on it as
