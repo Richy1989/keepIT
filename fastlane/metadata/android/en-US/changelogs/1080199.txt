@@ -1,0 +1,1 @@
+Fixes: a long checklist item now shows from its first words when you are not editing it, instead of from where the cursor last was. An empty checklist item is no longer deleted when you save, so a list can keep a box to fill in later; only empty items at the end are removed.
