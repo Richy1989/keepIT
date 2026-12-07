@@ -17,40 +17,8 @@ add any other one as a variable.
 
 ### Do I need to change anything when I update?
 
-From 1.0 on, no. Every update keeps your data, and any 1.x app works with any 1.x server, so
-phones can update before or after the server. What's new is in the [CHANGELOG](CHANGELOG.md).
-
-Coming from a version before 1.0? Then [start clean](#updating-to-10).
-
-### Updating to 1.0
-
-> [!CAUTION]
-> **Export your notes before you update.** keepIT 1.0 starts with a clean database. Getting
-> there took one breaking change, so data from an earlier version can't come along by itself.
-> From 1.0 on, every update keeps your data.
-
-1. **Every user exports their notes** under **Settings → Your data**, in the web app or the
-   Android app, while the old version still runs. Open the app on each phone online first, so
-   its latest changes reach the server.
-2. **Stop keepIT and delete its data:**
-   - Single container: `docker rm -f keepit && docker volume rm keepit-data`.
-   - Unraid: stop the container and delete everything in `/mnt/user/appdata/keepit`.
-   - Docker Compose: `docker compose down -v`.
-   - Your own PostgreSQL: drop the `keepit` database and create it again, empty, and empty the
-     data folder too.
-3. **Install 1.0**, create the accounts again, and **every user imports their file** under
-   **Settings → Your data**.
-
-The export brings back notes, checklists, lists, reminders, photos and voice notes. Shared notes,
-two-factor sign-in and profile pictures are set up again. The Android app without a server isn't
-affected.
-
-### I updated without exporting first
-
-Your notes are still there. Go back to the version you had (for example
-`richy1989/keepit:0.9.2`), export, and follow the steps above. With PostgreSQL, 1.0 won't start on
-the old data (the log says `relation "AspNetRoles" already exists`); with the built-in database it
-starts, but repeating reminders may go off at the wrong time, so set those again after importing.
+No. Every update keeps your data, and any 1.x app works with any 1.x server, so phones can update
+before or after the server. What's new is in the [CHANGELOG](CHANGELOG.md).
 
 ## Starting up
 
@@ -166,6 +134,9 @@ and take over the account when it's clicked. A configured address is the only sa
 - If your proxy keeps access logs, leave query strings out of them, or at least `token` and
   `access_token`. The live-sync connection carries a sign-in token in its URL, and a reset link
   carries its token. keepIT's own logs leave query strings out altogether.
+- If your proxy puts its own sign-in in front of keepIT (Authelia, Authentik…), let `/p` and
+  `/api/public/` through, or people opening a **public link** meet your sign-in page instead of the
+  note. Set `App__PublicBaseUrl` too, so copied links carry your public address.
 
 ### Should Auth__RefreshCookie__Secure be true or false?
 
