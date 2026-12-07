@@ -175,6 +175,10 @@ import org.hyperstarit.keepitapp.ui.theme.noteSwatch
  * a ticked one while it is typed (see [suggestFromChecked]), never one being edited. Taking the
  * offer makes the row that ticked row, [id] included, so it is no longer new — the rows the web
  * picks out by their missing id.
+ *
+ * A row is one scrolling line, so a long one shows the part around its caret. [isFocused] lets the
+ * editor keep the caret at the start of every row that isn't being typed in, so such a row reads
+ * from its first word rather than from wherever the last edit left it (the web resets the same).
  */
 private class EditableItem(
     id: String?,
@@ -188,6 +192,7 @@ private class EditableItem(
     var addedHere = addedHere
     val localId = nextLocalId++
     val focusRequester = FocusRequester()
+    var isFocused = false
     var value by mutableStateOf(TextFieldValue(text, TextRange(caret)))
     val text: String get() = value.text
     var isChecked by mutableStateOf(isChecked)
@@ -326,7 +331,7 @@ fun EditorScreen(
         color = n.color
         background = n.background
         items.clear()
-        n.checklistItems.sortedBy { it.order }.forEach { items.add(EditableItem(it.id, it.text, it.isChecked, it.indent)) }
+        n.checklistItems.sortedBy { it.order }.forEach { items.add(EditableItem(it.id, it.text, it.isChecked, it.indent, caret = 0)) }
         listIds = n.listIds.toSet()
         persistedContent = contentSignature()
         savedContent = n.asSaved()
@@ -492,7 +497,7 @@ fun EditorScreen(
         val dtos = asDtos()
         val at = dtos.insertionIndexAfter(index).coerceIn(0, items.size)
         val indent = dtos.newItemIndentAfter(index)
-        val added = split.rows.drop(1).map { EditableItem(newChecklistRowId(), it, false, indent = indent, addedHere = true) }
+        val added = split.rows.drop(1).map { EditableItem(newChecklistRowId(), it, false, indent = indent, caret = 0, addedHere = true) }
         val last = added.lastOrNull() ?: items[index]
         items[index].value = TextFieldValue(split.rows.first(), TextRange(split.rows.first().length))
         last.value = TextFieldValue(last.text, TextRange(split.caret))
@@ -516,7 +521,7 @@ fun EditorScreen(
             return
         }
         items.clear()
-        converted.forEach { items.add(EditableItem(newChecklistRowId(), it.text, it.isChecked)) }
+        converted.forEach { items.add(EditableItem(newChecklistRowId(), it.text, it.isChecked, caret = 0)) }
         if (items.isEmpty()) {
             val first = EditableItem(newChecklistRowId(), "", false, addedHere = true)
             items.add(first)
@@ -654,10 +659,12 @@ fun EditorScreen(
         val byId = items.associateBy { it.id }
         val next = merged.map { row ->
             byId[row.id]?.also { item ->
-                if (item.text.trim() != row.text) item.value = TextFieldValue(row.text, TextRange(row.text.length))
+                if (item.text.trim() != row.text) {
+                    item.value = TextFieldValue(row.text, TextRange(if (item.isFocused) row.text.length else 0))
+                }
                 item.isChecked = row.isChecked
                 item.indent = row.indent
-            } ?: EditableItem(row.id, row.text, row.isChecked, row.indent)
+            } ?: EditableItem(row.id, row.text, row.isChecked, row.indent, caret = 0)
         }
         if (next.map { it.localId } != items.map { it.localId }) {
             items.clear()
@@ -1285,7 +1292,15 @@ fun EditorScreen(
                                         .weight(1f)
                                         .focusRequester(item.focusRequester)
                                         .onFocusChanged {
+                                            val left = item.isFocused && !it.isFocused
+                                            item.isFocused = it.isFocused
                                             if (!it.isFocused && typingLocalId == item.localId) typingLocalId = null
+                                            // Leaving a long row scrolls it back to its first word.
+                                            // Only on leaving: a pasted row is composed unfocused
+                                            // with its caret already placed for the focus to come.
+                                            if (left && item.value.selection != TextRange.Zero) {
+                                                item.value = item.value.copy(selection = TextRange.Zero)
+                                            }
                                         }
                                         .onPreviewKeyEvent { event ->
                                             if (!canEdit || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
