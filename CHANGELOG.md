@@ -12,6 +12,11 @@ app. Earlier versions are on the [releases page](https://github.com/Richy1989/ke
 - An empty checklist item was deleted when the note was saved, so a list could not keep a box to
   fill in later — fixed: only empty items at the end of the list are removed now. Web and Android.
 
+### 📦 Deployment & Docs
+
+- The web app's `ws` library (used by the SignalR client, never in the browser) is updated to
+  7.5.14 for a high-rated advisory.
+
 ## 1.8.0
 
 ### ✨ New Features
