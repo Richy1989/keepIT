@@ -1,5 +1,6 @@
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import { useDeleteNote, useSetNoteState, useUpdateNote } from './queries';
+import { useNoteStateWithUndo } from './useNoteStateWithUndo';
 import { Markdown } from './Markdown';
 import { checklistRows, indentOf, setItemChecked } from './checklist';
 import { NoteImage } from './media/NoteImage';
@@ -50,7 +51,8 @@ function toUpdate(note: NoteDto, overrides: Partial<UpdateNoteDto>, fields: Note
 
 /**
  * A single note card in the masonry grid. The body opens the editor on click; pin and the hover
- * toolbar (color / archive / trash, or restore / delete in the trash view) act directly. Checklist
+ * toolbar (color / archive / trash, or restore / delete in the trash view) act directly; the ones
+ * that take the note out of view offer an Undo. Checklist
  * items can be ticked inline, and the chips of the lists it is in open that list.
  */
 export function NoteCard({
@@ -63,6 +65,7 @@ export function NoteCard({
   onOpenList: (listId: string) => void;
 }) {
   const setState = useSetNoteState();
+  const moveWithUndo = useNoteStateWithUndo();
   const update = useUpdateNote();
   const del = useDeleteNote();
   const [showColors, setShowColors] = useState(false);
@@ -330,7 +333,7 @@ export function NoteCard({
           <>
             <CardTool
               label="Restore"
-              onClick={() => setState.mutate({ id: note.id, state: { isTrashed: false } })}
+              onClick={() => moveWithUndo(note.id, { isTrashed: false }, 'Note restored')}
             >
               <RestoreIcon className="text-base" />
             </CardTool>
@@ -354,13 +357,19 @@ export function NoteCard({
             </CardTool>
             <CardTool
               label={note.isArchived ? 'Unarchive' : 'Archive'}
-              onClick={() => setState.mutate({ id: note.id, state: { isArchived: !note.isArchived } })}
+              onClick={() =>
+                moveWithUndo(
+                  note.id,
+                  { isArchived: !note.isArchived },
+                  note.isArchived ? 'Note unarchived' : 'Note archived',
+                )
+              }
             >
               <ArchiveIcon className={cn('text-base', note.isArchived && 'text-accent-ink')} />
             </CardTool>
             <CardTool
               label="Trash"
-              onClick={() => setState.mutate({ id: note.id, state: { isTrashed: true } })}
+              onClick={() => moveWithUndo(note.id, { isTrashed: true }, 'Note moved to trash')}
             >
               <TrashIcon className="text-base" />
             </CardTool>

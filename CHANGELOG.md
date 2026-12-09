@@ -3,6 +3,18 @@
 What changed in each keepIT release, for people running the server and for users of the Android
 app. Earlier versions are on the [releases page](https://github.com/Richy1989/keepIT/releases).
 
+## Unreleased
+
+### ✨ New Features
+
+- Trash from an open note — a trash button in the note itself moves it to the trash in one tap and
+  closes it, with an Undo for five seconds in case it was the wrong note. Web and Android.
+
+### 🔧 Improvements
+
+- Trashing, archiving or restoring a note from its card on the web now offers an Undo for five
+  seconds, as the Android app already did.
+
 ## 1.8.1
 
 ### 🐛 Fixes

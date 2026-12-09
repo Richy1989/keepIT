@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSetNoteLists, useUpdateNote } from './queries';
+import { useNoteStateWithUndo } from './useNoteStateWithUndo';
 import { useRevokeShare } from './shareQueries';
 import { noteColor } from './palette';
 import { ChecklistEditor } from './ChecklistEditor';
@@ -34,7 +35,9 @@ import {
   PaletteIcon,
   PencilIcon,
   PlusIcon,
+  RestoreIcon,
   ShareIcon,
+  TrashIcon,
   XIcon,
 } from '../../components/icons';
 import { cn } from '../../lib/cn';
@@ -82,6 +85,7 @@ function storeExpanded(expanded: boolean) {
 export function NoteEditorModal({ note, onClose }: { note: NoteDto; onClose: () => void }) {
   const update = useUpdateNote();
   const setLists = useSetNoteLists();
+  const moveWithUndo = useNoteStateWithUndo();
   const revoke = useRevokeShare(note.id);
   const { user } = useAuth();
   const { data: allLists } = useLists();
@@ -132,7 +136,8 @@ export function NoteEditorModal({ note, onClose }: { note: NoteDto; onClose: () 
   // Whichever child is up owns the tab ring while it is.
   useFocusTrap(panelRef, !showShare && !confirmLeave && lightbox === null);
 
-  function save() {
+  /** Sends what this editor changed, if anything. Every way out of the editor goes through here. */
+  function persist() {
     const cleanItems = rowsToSave(items);
 
     // Both sides are compared and saved, whatever `type` is. The Text ↔ Checklist switch converts
@@ -178,6 +183,21 @@ export function NoteEditorModal({ note, onClose }: { note: NoteDto; onClose: () 
     if (listsChanged(listIds, opened.listIds)) {
       setLists.mutate({ id: note.id, listIds });
     }
+  }
+
+  function save() {
+    persist();
+    onClose();
+  }
+
+  /**
+   * Moves the note to the trash (or out of it) and closes, offering an Undo. What was typed goes
+   * first, so the note comes back as it was left. Trash is per-user state, so viewers may too.
+   */
+  function trashOrRestore() {
+    persist();
+    if (note.isTrashed) moveWithUndo(note.id, { isTrashed: false }, 'Note restored');
+    else moveWithUndo(note.id, { isTrashed: true }, 'Note moved to trash');
     onClose();
   }
 
@@ -440,6 +460,9 @@ export function NoteEditorModal({ note, onClose }: { note: NoteDto; onClose: () 
                 <ShareIcon className={cn('text-lg', note.isShared && 'text-accent-ink')} />
               </EditorTool>
             )}
+            <EditorTool label={note.isTrashed ? 'Restore' : 'Move to trash'} onClick={trashOrRestore}>
+              {note.isTrashed ? <RestoreIcon className="text-lg" /> : <TrashIcon className="text-lg" />}
+            </EditorTool>
             <ReminderChip note={note} onClick={() => setShowReminder(true)} />
             {!note.isOwner && (
               <button
