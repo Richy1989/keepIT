@@ -150,17 +150,10 @@ without one.
 &nbsp;&nbsp;
 <a href="https://f-droid.org/packages/org.hyperstarit.keepitapp/"><img src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png" alt="Get it on F-Droid" height="60"></a>
 &nbsp;&nbsp;
-<a href="https://play.google.com/apps/testing/org.hyperstarit.keepitapp"><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Get it on Google Play" height="60"></a>
+<a href="https://play.google.com/store/apps/details?id=org.hyperstarit.keepitapp"><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Get it on Google Play" height="60"></a>
 
 Or download the APK from the [latest release](https://github.com/Richy1989/keepIT/releases/latest).
 Every source ships the same signed build, so you can switch between them without uninstalling.
-
-#### Google Play (open testing)
-
-Google Play is in open testing for now. With your phone's Google account, join the
-[testers group](https://groups.google.com/g/keepit-tester), tap **Become a tester** on the
-[testing page](https://play.google.com/apps/testing/org.hyperstarit.keepitapp), then
-[install keepIT](https://play.google.com/store/apps/details?id=org.hyperstarit.keepitapp).
 
 ### No server? Use it standalone
 
@@ -177,7 +170,8 @@ Betas (`vX.Y.Z-beta.N`) come only where you ask for them:
 
 - **Obtainium:** turn on **Include prereleases** for keepIT. Leave it on until the release after
   your beta is out, or Android won't install the older release over it.
-- **Google Play:** the open test gets every beta.
+- **Google Play:** join the [testers group](https://groups.google.com/g/keepit-tester), then tap
+  **Become a tester** on the [testing page](https://play.google.com/apps/testing/org.hyperstarit.keepitapp).
 - **Server:** `richy1989/keepit:beta`. Go back to `latest` once the release is out, never to an
   older version.
 
