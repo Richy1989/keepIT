@@ -1,0 +1,1 @@
+The Undo after trashing, archiving or restoring notes has a new look: a card that rises from the bottom with a U-turn Undo button and a line counting down five seconds. Swipe it away if you do not need it.
