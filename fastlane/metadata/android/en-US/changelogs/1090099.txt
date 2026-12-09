@@ -1,0 +1,1 @@
+New: a trash button inside an open note moves it to the trash in one tap, with an Undo for five seconds in case it was the wrong note.
