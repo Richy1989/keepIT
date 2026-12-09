@@ -108,6 +108,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -160,6 +161,9 @@ import sh.calvin.reorderable.rememberReorderableLazyStaggeredGridState
  * the trash), and Back or the close button ends it. Every action ends it too, and the ones that
  * move notes out of sight offer an Undo. All of it goes through the repository as the single-note
  * ops would, so it works offline and in standalone mode alike.
+ *
+ * A note trashed from its editor comes back here as [trashedNote], to be offered an Undo on the
+ * list it left; [onTrashedNoteShown] takes it back, so the offer is made once.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -169,6 +173,8 @@ fun NotesScreen(
     onCompose: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenNotifications: () -> Unit,
+    trashedNote: String? = null,
+    onTrashedNoteShown: () -> Unit = {},
 ) {
     val repo = container.notesRepo
     val scope = rememberCoroutineScope()
@@ -222,6 +228,19 @@ fun NotesScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
         container.syncEngine.syncErrors.collect { snackbarHostState.showSnackbar(it) }
+    }
+    val accessibility = LocalAccessibilityManager.current
+    LaunchedEffect(trashedNote) {
+        val id = trashedNote ?: return@LaunchedEffect
+        // In the screen's scope, not this effect's: taking the note back changes the key, which
+        // would cancel the offer while it is still showing.
+        scope.launch {
+            // Under the id it goes by by then: a note made offline gets the server's when it syncs.
+            if (snackbarHostState.offerUndo("Note moved to trash", accessibility)) {
+                repo.setState(repo.resolve(id), NoteStateDto(isTrashed = false))
+            }
+        }
+        onTrashedNoteShown()
     }
 
     // List management — offline-first like notes; a change the server later refuses surfaces

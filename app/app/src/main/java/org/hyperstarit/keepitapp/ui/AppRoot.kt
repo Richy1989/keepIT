@@ -12,6 +12,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -132,6 +133,8 @@ private fun MainNav(container: AppContainer, pendingDestination: MutableState<De
     // loses nothing a saved route would have kept.
     val sharedDrafts = remember { mutableStateMapOf<Int, Destination.Compose>() }
     var nextDraft by remember { mutableIntStateOf(0) }
+    // A note just trashed from its editor, on its way to the notes list for an Undo there.
+    var trashedNote by remember { mutableStateOf<String?>(null) }
 
     // Widget deep links / shared text: consume the pending destination once we're signed in.
     LaunchedEffect(pendingDestination.value) {
@@ -160,6 +163,8 @@ private fun MainNav(container: AppContainer, pendingDestination: MutableState<De
                 onCompose = { nav.navigate("editor") },
                 onOpenSettings = { nav.navigate(SettingsRoutes.MAIN) },
                 onOpenNotifications = { nav.navigate("notifications") },
+                trashedNote = trashedNote,
+                onTrashedNoteShown = { trashedNote = null },
             )
         }
         composable(SettingsRoutes.MAIN) {
@@ -226,6 +231,11 @@ private fun MainNav(container: AppContainer, pendingDestination: MutableState<De
                 initialBody = draft?.body,
                 onDone = {
                     sharedDrafts.remove(draftKey)
+                    nav.popBackStack()
+                },
+                onTrashed = { id ->
+                    sharedDrafts.remove(draftKey)
+                    trashedNote = id
                     nav.popBackStack()
                 },
             )
