@@ -62,6 +62,14 @@ export const RestoreIcon = (p: SVGProps<SVGSVGElement>) => (
   </Icon>
 );
 
+/** The U-turn arrow of an Undo button. */
+export const UndoIcon = (p: SVGProps<SVGSVGElement>) => (
+  <Icon {...p}>
+    <path d="M9 14 4 9l5-5" />
+    <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+  </Icon>
+);
+
 export const PaletteIcon = (p: SVGProps<SVGSVGElement>) => (
   <Icon {...p}>
     <circle cx="13.5" cy="6.5" r=".5" fill="currentColor" />

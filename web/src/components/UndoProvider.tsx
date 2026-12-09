@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { UNDO_MS, UndoContext, type OfferUndo } from './undoContext';
+import { UndoIcon } from './icons';
 
 type Offer = { key: number; message: string; undo: () => void };
 
@@ -36,8 +37,11 @@ export function UndoProvider({ children }: { children: ReactNode }) {
 }
 
 /**
- * The toast itself. Its time runs only while nobody is pointing at it or tabbed into it: reaching
- * for the button must not race the clock.
+ * The toast itself, the web twin of Android's Undo snackbar: a rounded card on the inverse colours
+ * that rises from the bottom, an Undo pill with its U-turn arrow, and a line along the bottom edge
+ * that runs out with the time left. Its time runs only while nobody is pointing at it or tabbed
+ * into it: reaching for the button must not race the clock. The line pauses with it, since it is
+ * a CSS animation paused by the same flag.
  */
 function UndoToast({ offer, onDone }: { offer: Offer; onDone: () => void }) {
   const [paused, setPaused] = useState(false);
@@ -59,19 +63,32 @@ function UndoToast({ offer, onDone }: { offer: Offer; onDone: () => void }) {
       onPointerLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}
       onBlur={() => setPaused(false)}
-      className="pop-in pointer-events-auto flex items-center gap-4 rounded-lg bg-text py-2 pl-4 pr-2 text-sm text-canvas shadow-lg"
+      className="rise-in pointer-events-auto relative flex w-full max-w-md items-center gap-3 overflow-hidden rounded-2xl bg-text py-2 pl-5 pr-2 text-sm text-canvas shadow-xl"
     >
-      <span>{offer.message}</span>
+      <span className="min-w-0 flex-1">{offer.message}</span>
       <button
         type="button"
         onClick={() => {
           offer.undo();
           onDone();
         }}
-        className="focus-ring rounded-md px-3 py-1 font-semibold transition hover:bg-canvas/15"
+        className="focus-ring flex items-center gap-1.5 rounded-full bg-canvas/10 py-1.5 pl-3 pr-4 font-semibold transition hover:bg-canvas/20"
       >
+        <UndoIcon className="text-base" />
         Undo
       </button>
+      {/* Decoration only, so under reduced motion it is left out rather than snapped empty. */}
+      <span
+        aria-hidden="true"
+        className="absolute inset-x-0 bottom-0 h-[3px] origin-left bg-accent motion-reduce:hidden"
+        style={{
+          animationName: 'kit-countdown',
+          animationDuration: `${UNDO_MS}ms`,
+          animationTimingFunction: 'linear',
+          animationFillMode: 'forwards',
+          animationPlayState: paused ? 'paused' : 'running',
+        }}
+      />
     </div>
   );
 }

@@ -3,6 +3,15 @@
 What changed in each keepIT release, for people running the server and for users of the Android
 app. Earlier versions are on the [releases page](https://github.com/Richy1989/keepIT/releases).
 
+## Unreleased
+
+### 🔧 Improvements
+
+- The Undo offer after trashing, archiving or restoring a note has a new look: a rounded card that
+  rises from the bottom, an Undo button with a U-turn arrow, and a line that counts down its five
+  seconds. On Android it can be swiped away, and undoing a multi-select now has the same five
+  seconds instead of ten. Web and Android.
+
 ## 1.9.0
 
 ### ✨ New Features

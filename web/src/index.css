@@ -328,6 +328,20 @@ html[data-accent='green']  { --color-accent: #4ade80; --color-accent-strong: #22
   }
 }
 
+/* The Undo toast rises from the bottom edge, and its countdown line runs out with its time. */
+@keyframes kit-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.96);
+  }
+}
+
+@keyframes kit-countdown {
+  to {
+    transform: scaleX(0);
+  }
+}
+
 @layer components {
   /*
     Focus ring used across interactive controls. An `outline` rather than a ring: a ring's offset
@@ -454,6 +468,10 @@ html[data-accent='green']  { --color-accent: #4ade80; --color-accent-strong: #22
 
   .fade-in {
     animation: kit-fade-in 130ms ease-out;
+  }
+
+  .rise-in {
+    animation: kit-rise-in 260ms cubic-bezier(0.34, 1.4, 0.64, 1);
   }
 }
 
