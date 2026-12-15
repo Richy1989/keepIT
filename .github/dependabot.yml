@@ -19,6 +19,9 @@ updates:
       # openapi-typescript, which generates the typed API client, doesn't accept TypeScript 7 yet.
       - dependency-name: typescript
         update-types: [version-update:semver-major]
+      # The SignalR client's major follows the server's .NET; it moves with the .NET upgrade.
+      - dependency-name: "@microsoft/signalr"
+        update-types: [version-update:semver-major]
     groups:
       web-minor-and-patch:
         update-types: [minor, patch]
@@ -40,6 +43,8 @@ updates:
       - dependency-name: Microsoft.Extensions.*
         update-types: [version-update:semver-major]
       - dependency-name: System.Security.Cryptography.Pkcs
+        update-types: [version-update:semver-major]
+      - dependency-name: Microsoft.Bcl.Cryptography
         update-types: [version-update:semver-major]
       - dependency-name: Npgsql.EntityFrameworkCore.PostgreSQL
         update-types: [version-update:semver-major]
@@ -63,6 +68,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # The SignalR client's major follows the server's .NET; it moves with the .NET upgrade.
+      - dependency-name: com.microsoft.signalr:signalr
+        update-types: [version-update:semver-major]
     groups:
       android-minor-and-patch:
         update-types: [minor, patch]
