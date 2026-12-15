@@ -40,6 +40,11 @@
     <PackageReference Include="SixLabors.ImageSharp" Version="4.1.4" />
     <PackageReference Include="SourceGear.sqlite3" Version="3.55.0" />
     <PackageReference Include="SQLitePCLRaw.provider.e_sqlite3" Version="3.0.5" />
+    <!-- Not used directly: Microsoft.IdentityModel.Tokens (under JwtBearer) asks for 10.0.2, which
+         has a high-rated denial-of-service advisory (GHSA-jhxf-6qff-p2jg, fixed in 10.0.16).
+         Referencing it here lifts what IdentityModel gets; drop it once IdentityModel asks for a
+         fixed version itself. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <!-- Not used directly: MimeKit (under MailKit) asks for 10.0.0, which has a high-rated
          denial-of-service advisory (GHSA-846f-f764-76mx, fixed in 10.0.13). Referencing it here
          lifts what MimeKit gets; drop it once MimeKit asks for a fixed version itself. -->
