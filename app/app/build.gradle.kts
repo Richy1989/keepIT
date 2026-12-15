@@ -21,11 +21,14 @@ val hasReleaseSigning = cred("storeFile", "KEYSTORE_PATH") != null
 
 android {
     namespace = "org.hyperstarit.keepitapp"
-    // 37 because current AndroidX, Compose and Coil releases refuse to build against anything
-    // older (checkAarMetadata). compileSdk only decides which Android APIs the code can see: the
-    // devices it runs on are minSdk's business, and platform behaviour follows targetSdk.
+    // 37.2 because current AndroidX, Compose and Coil releases refuse to build against anything
+    // older (checkAarMetadata; Coil 3.7 asks for 37.1). compileSdk only decides which Android APIs
+    // the code can see: the devices it runs on are minSdk's business, and platform behaviour
+    // follows targetSdk.
     compileSdk {
-        version = release(37)
+        version = release(37) {
+            minorApiLevel = 2
+        }
     }
 
     defaultConfig {
