@@ -3,6 +3,19 @@
 What changed in each keepIT release, for people running the server and for users of the Android
 app. Earlier versions are on the [releases page](https://github.com/Richy1989/keepIT/releases).
 
+## Unreleased
+
+### 🔒 Security
+
+- The server's sign-in tokens now run on Microsoft.Bcl.Cryptography 10.0.16, which fixes a
+  denial-of-service advisory rated high (GHSA-jhxf-6qff-p2jg).
+
+### 📦 Deployment & Docs
+
+- Library updates: ASP.NET Core and EF Core 10.0.16, Npgsql 10.0.4, ImageSharp 4.1.4, SQLite
+  3.55.0 and Scalar 3.5.0 on the server; TanStack Query and React Router on the web; Kotlin 2.5.0,
+  Compose 2026.12, Coil 3.7, commonmark-java 0.33 and the SignalR client 10.0.16 in the Android app.
+
 ## 1.9.1
 
 ### 🔧 Improvements
