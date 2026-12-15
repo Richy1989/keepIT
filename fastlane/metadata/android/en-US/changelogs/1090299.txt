@@ -1,0 +1,1 @@
+Library updates, including Kotlin, Compose and the image loader. Nothing changes in how the app looks or works.
