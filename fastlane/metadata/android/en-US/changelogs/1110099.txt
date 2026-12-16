@@ -1,0 +1,1 @@
+Every place in the side menu now has an icon, and Settings is a gear beside your account at the bottom of the menu, always in reach however many lists you have.
