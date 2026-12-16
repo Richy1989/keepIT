@@ -29,12 +29,14 @@ const css = `
       linear-gradient(112deg, #f2f0dc, #e2efdf 55%, #c6dfc7);
   }
   .hero {
-    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
-    gap: 24px; padding: 28px; --device: 186px;
+    display: grid; grid-template-columns: minmax(0, 1fr) 139px; align-items: center;
+    padding: 24px 28px; --device: 201px;
     background: linear-gradient(145deg,#f1e6bc 0 24%,#d2d9a4 24% 40%,#8fae83 40% 69%,#527861 69%);
   }
+  /* The desktop phone overlaps the browser's right edge. */
+  .hero .phone { justify-self: end; transform: rotate(2deg) }
   .hero.compact { grid-template-columns: 1fr; gap: 14px; padding: 15px; --device: 151px }
-  .compact .phone { justify-self: center }
+  .hero.compact .phone { justify-self: center; transform: none }
   .web { display: block; width: 100% }
   .browser { min-width: 0; border-radius:10px; overflow:hidden;
     box-shadow:0 12px 32px #12342455; background:#233c31; }
@@ -81,7 +83,7 @@ const cover = `<div class="browser"><div class="bar"><img src="${url('web/public
 const socialHeader = (label) => `<header><img src="${url('web/public/keepit-icon.svg')}"><strong>keepIT</strong><span>${label}</span></header>`;
 
 const scenes = [
-  ['light', 1000, 558, 'hero', cover],
+  ['light', 1000, 576, 'hero', cover],
   ['cover-compact', 390, 616, 'hero compact', cover],
   ['dark-and-android', 960, 464, 'pair',
     `<section class="panel night"><h2>Dark mode</h2>${web('dark')}</section>
