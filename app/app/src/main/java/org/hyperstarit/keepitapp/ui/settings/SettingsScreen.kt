@@ -9,6 +9,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Palette
@@ -52,12 +53,13 @@ object SettingsRoutes {
     const val NOTIFICATIONS = "settings/notifications"
     const val DATA = "settings/data"
     const val ABOUT = "settings/about"
+    const val TEXT_SIZE = "settings/text-size"
 }
 
 /**
  * Settings, top level: the account card (or, in standalone mode, the device's), then the **theme**
- * — picked in a dialog, being one choice of four — and rows into **notifications**, **your data**
- * and **about**, each summarising its page so most visits end here.
+ * — picked in a dialog, being one choice of four — and rows into **text size**, **notifications**,
+ * **your data** and **about**, each summarising its page so most visits end here.
  *
  * The notifications row re-reads both permissions on every resume, like the page behind it, and is
  * marked when either is off: a blocked permission otherwise goes unnoticed until a reminder fails
@@ -68,6 +70,8 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onOpen: (route: 
     val standalone by container.appMode.standalone.collectAsState()
     val session by container.session.state.collectAsState()
     val theme by container.appearance.theme.collectAsState()
+    val noteTextSize by container.appearance.noteTextSize.collectAsState()
+    val widgetTextSize by container.appearance.widgetTextSize.collectAsState()
     val picture by container.profileImage.file.collectAsState()
     val access = rememberNotificationAccess()
     val appVersion = rememberAppVersion()
@@ -102,6 +106,14 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit, onOpen: (route: 
                 title = "Theme",
                 onClick = { choosingTheme = true },
                 trailing = { SettingsValue(theme.label) },
+            )
+            SettingsDivider()
+            SettingsRow(
+                icon = Icons.Outlined.FormatSize,
+                title = "Text size",
+                summary = "Notes: ${noteTextSize.label} · Widget: ${widgetTextSize.label}",
+                chevron = true,
+                onClick = { onOpen(SettingsRoutes.TEXT_SIZE) },
             )
             SettingsDivider()
             NotificationsRow(access, onClick = { onOpen(SettingsRoutes.NOTIFICATIONS) })

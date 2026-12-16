@@ -165,6 +165,7 @@ import org.hyperstarit.keepitapp.data.withCheckedAt
 import org.hyperstarit.keepitapp.data.withIndentAt
 import org.hyperstarit.keepitapp.ui.theme.KeepItColors
 import org.hyperstarit.keepitapp.ui.theme.LocalKeepItPalette
+import org.hyperstarit.keepitapp.ui.theme.noteSp
 import org.hyperstarit.keepitapp.ui.theme.noteSwatch
 
 /**
@@ -1004,14 +1005,14 @@ fun EditorScreen(
                 value = title,
                 onValueChange = { title = NoteLimits.cut(it, NoteLimits.TITLE) },
                 placeholder = {
-                    Text("Title", color = KeepItColors.TextFaint, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Title", color = KeepItColors.TextFaint, fontSize = noteSp(26), fontWeight = FontWeight.SemiBold)
                 },
                 supportingText = limitNotice(title.length >= NoteLimits.TITLE, "A title holds up to 1,000 characters."),
                 readOnly = !canEdit,
                 colors = transparentFieldColors(),
                 textStyle = androidx.compose.ui.text.TextStyle(
-                    fontSize = 26.sp,
-                    lineHeight = 32.sp,
+                    fontSize = noteSp(26),
+                    lineHeight = noteSp(32),
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = (-0.3).sp,
                     color = KeepItColors.Text,
@@ -1298,7 +1299,7 @@ fun EditorScreen(
                                     singleLine = true,
                                     colors = transparentFieldColors(),
                                     textStyle = androidx.compose.ui.text.TextStyle(
-                                        fontSize = 14.sp,
+                                        fontSize = noteSp(14),
                                         color = if (item.isChecked) KeepItColors.TextFaint else KeepItColors.Text,
                                     ),
                                     // Enter adds a new item right below and moves the cursor there.
@@ -1382,6 +1383,8 @@ fun EditorScreen(
                 // Viewers get the rendered note, not raw Markdown in a disabled field.
                 MarkdownText(
                     source = body.text,
+                    fontSize = noteSp(14),
+                    lineHeight = noteSp(21),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -1397,8 +1400,8 @@ fun EditorScreen(
                     supportingText = limitNotice(body.text.length >= NoteLimits.BODY, "A note holds up to 100,000 characters."),
                     colors = transparentFieldColors(),
                     textStyle = androidx.compose.ui.text.TextStyle(
-                        fontSize = 14.sp,
-                        lineHeight = 21.sp,
+                        fontSize = noteSp(14),
+                        lineHeight = noteSp(21),
                         color = KeepItColors.Text,
                     ),
                     minLines = 6,
@@ -1557,7 +1560,7 @@ private fun ChecklistHeading(text: String, showHandle: Boolean) {
         Text(
             text = text,
             color = KeepItColors.TextFaint,
-            fontSize = 14.sp,
+            fontSize = noteSp(14),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(start = 16.dp),

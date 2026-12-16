@@ -51,8 +51,32 @@ enum class NotesLayout(val key: String) {
 }
 
 /**
- * Where [ThemePref] and [NotesLayout] live: app-private SharedPreferences, read synchronously so the very first
- * frame is already in the right theme, and by the widget, which renders with no UI in the process.
+ * How large note text is drawn: one scale, two places that each keep their own — the notes inside
+ * the app ([Appearance.noteTextSize]) and the home-screen widget ([Appearance.widgetTextSize]).
+ * Like the theme it is this device's choice, never synced: a phone and a tablet want different ones.
+ *
+ * Only a note's own words scale (title, body, checklist items); the app's controls, labels and
+ * dates stay as they are, so a larger size never crowds a toolbar. The [scale] multiplies the `sp`
+ * values themselves, so the phone's font size — and Android 14's nonlinear curve — still apply on top.
+ *
+ * The keys are stored: never rename one.
+ */
+enum class TextSizePref(val key: String, val label: String, val scale: Float) {
+    Small("small", "Small", 0.9f),
+    Default("default", "Default", 1f),
+    Large("large", "Large", 1.15f),
+    Larger("larger", "Larger", 1.3f);
+
+    companion object {
+        /** Anything unknown or missing is [Default]: the size the app had before the setting existed. */
+        fun fromKey(key: String?): TextSizePref = entries.firstOrNull { it.key == key } ?: Default
+    }
+}
+
+/**
+ * Where [ThemePref], [NotesLayout] and the two [TextSizePref]s live: app-private SharedPreferences,
+ * read synchronously so the very first frame is already in the right theme and size, and by the
+ * widget, which renders with no UI in the process.
  *
  * The choice is also handed to the system as this app's night mode
  * ([UiModeManager.setApplicationNightMode]), which the system keeps across restarts. That is what
@@ -75,6 +99,26 @@ class Appearance(context: Context) {
 
     /** Columns or a single list, switched from the notes screen's top bar. */
     val notesLayout: StateFlow<NotesLayout> = _notesLayout
+
+    private val _noteTextSize = MutableStateFlow(TextSizePref.fromKey(prefs.getString(KEY_NOTE_TEXT_SIZE, null)))
+
+    /** How large notes' own text is drawn in the app: the cards and the editor. */
+    val noteTextSize: StateFlow<TextSizePref> = _noteTextSize
+
+    fun setNoteTextSize(size: TextSizePref) {
+        prefs.edit().putString(KEY_NOTE_TEXT_SIZE, size.key).apply()
+        _noteTextSize.value = size
+    }
+
+    private val _widgetTextSize = MutableStateFlow(readWidgetTextSize(appContext))
+
+    /** How large notes' text is drawn on the home-screen widget; a change re-renders it. */
+    val widgetTextSize: StateFlow<TextSizePref> = _widgetTextSize
+
+    fun setWidgetTextSize(size: TextSizePref) {
+        prefs.edit().putString(KEY_WIDGET_TEXT_SIZE, size.key).apply()
+        _widgetTextSize.value = size
+    }
 
     fun setNotesLayout(layout: NotesLayout) {
         prefs.edit().putString(KEY_NOTES_LAYOUT, layout.key).apply()
@@ -102,9 +146,18 @@ class Appearance(context: Context) {
         const val KEY_THEME = "theme"
         const val KEY_NOTES_LAYOUT = "notes_layout"
 
+        /** Read by name in `WidgetCompositionSmokeTest`, like [KEY_THEME]. */
+        const val KEY_NOTE_TEXT_SIZE = "note_text_size"
+        const val KEY_WIDGET_TEXT_SIZE = "widget_text_size"
+
         /** The stored choice, for callers outside the app's container (the widget). */
         fun read(context: Context): ThemePref = ThemePref.fromKey(
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_THEME, null),
+        )
+
+        /** The widget's text size, for the widget itself, which renders outside the app's container. */
+        fun readWidgetTextSize(context: Context): TextSizePref = TextSizePref.fromKey(
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_WIDGET_TEXT_SIZE, null),
         )
     }
 }

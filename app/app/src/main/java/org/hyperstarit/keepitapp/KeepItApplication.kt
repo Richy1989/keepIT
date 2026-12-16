@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -160,10 +161,11 @@ class AppContainer(context: Context) {
         session.onLeavingStandalone = { notesRepo.prepareStandaloneUpload() }
 
         appearance.applyNightMode()
-        // The widget draws in the chosen theme too, so a new choice re-renders it. (Under Auto it
-        // needs no help when the phone switches: the launcher picks between its two palettes.)
+        // The widget draws in the chosen theme and at its own text size, so a new choice of either
+        // re-renders it. (Under Auto it needs no help when the phone switches: the launcher picks
+        // between its two palettes.)
         appScope.launch {
-            appearance.theme.drop(1).collect {
+            combine(appearance.theme, appearance.widgetTextSize) { theme, size -> theme to size }.drop(1).collect {
                 runCatching { KeepItWidget().updateAll(context.applicationContext) }
             }
         }

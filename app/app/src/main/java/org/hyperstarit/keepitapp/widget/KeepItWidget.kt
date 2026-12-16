@@ -96,7 +96,8 @@ class KeepItWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val notes = NotesRepository.readWidgetNotes(context)
         val colors = WidgetColors(Appearance.read(context))
-        provideContent { WidgetContent(context, notes, colors) }
+        val textScale = Appearance.readWidgetTextSize(context).scale
+        provideContent { WidgetContent(context, notes, colors, textScale) }
     }
 }
 
@@ -150,7 +151,7 @@ private class WidgetColors(pref: ThemePref) {
 }
 
 @androidx.compose.runtime.Composable
-private fun WidgetContent(context: Context, notes: List<WidgetNote>, colors: WidgetColors) {
+private fun WidgetContent(context: Context, notes: List<WidgetNote>, colors: WidgetColors, textScale: Float) {
     // Outer Box stacks the note list and the floating "+": the list fills the box, the small FAB is
     // aligned bottom-end and drawn on top (Glance aligns every child by contentAlignment, but the
     // full-size list ignores it, so only the FAB is actually positioned).
@@ -200,7 +201,7 @@ private fun WidgetContent(context: Context, notes: List<WidgetNote>, colors: Wid
             } else {
                 LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
                     items(notes, itemId = { it.id.hashCode().toLong() }) { note ->
-                        NoteRow(context, note, colors)
+                        NoteRow(context, note, colors, textScale)
                     }
                     // Trailing gap so the last note clears the floating "+".
                     item { Spacer(modifier = GlanceModifier.height(52.dp)) }
@@ -231,7 +232,7 @@ private fun WidgetContent(context: Context, notes: List<WidgetNote>, colors: Wid
 }
 
 @androidx.compose.runtime.Composable
-private fun NoteRow(context: Context, note: WidgetNote, colors: WidgetColors) {
+private fun NoteRow(context: Context, note: WidgetNote, colors: WidgetColors, textScale: Float) {
     // Same swatch the in-app NoteCard fills with, so a note reads as "the yellow one" on the home
     // screen too. Only the background: Glance has no border modifier, so the card's 1dp
     // swatch.border is dropped rather than faked with a nested Box. An unset/unknown key falls
@@ -261,14 +262,20 @@ private fun NoteRow(context: Context, note: WidgetNote, colors: WidgetColors) {
                     modifier = GlanceModifier.fillMaxSize(),
                 )
             }
-            NoteRowText(note, colors)
+            NoteRowText(note, colors, textScale)
         }
         Spacer(modifier = GlanceModifier.height(6.dp))
     }
 }
 
+/**
+ * A note's words on its row, at the widget's own text size ([textScale], Settings → Text size):
+ * only these scale, while the header, the "+" and the empty state keep theirs. Line limits stay as
+ * they are, so a larger size makes rows taller rather than showing less of each.
+ */
 @androidx.compose.runtime.Composable
-private fun NoteRowText(note: WidgetNote, colors: WidgetColors) {
+private fun NoteRowText(note: WidgetNote, colors: WidgetColors, textScale: Float) {
+    fun size(base: Int) = (base * textScale).sp
     Column(modifier = GlanceModifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
         if (note.title.isNotBlank()) {
             Text(
@@ -276,7 +283,7 @@ private fun NoteRowText(note: WidgetNote, colors: WidgetColors) {
                 maxLines = 1,
                 style = TextStyle(
                     color = colors.of { it.text },
-                    fontSize = 15.sp,
+                    fontSize = size(15),
                     fontWeight = FontWeight.Medium,
                 ),
             )
@@ -287,27 +294,27 @@ private fun NoteRowText(note: WidgetNote, colors: WidgetColors) {
             Text(
                 text = line,
                 maxLines = 1,
-                style = TextStyle(color = colors.of { it.textMuted }, fontSize = 14.sp),
+                style = TextStyle(color = colors.of { it.textMuted }, fontSize = size(14)),
             )
         }
         if (note.ticked > 0) {
             Text(
                 text = if (note.ticked == 1) "+ 1 ticked item" else "+ ${note.ticked} ticked items",
                 maxLines = 1,
-                style = TextStyle(color = colors.of { it.textFaint }, fontSize = 12.sp),
+                style = TextStyle(color = colors.of { it.textFaint }, fontSize = size(12)),
             )
         }
         if (note.preview.isNotBlank()) {
             Text(
                 text = note.preview,
                 maxLines = if (note.title.isBlank()) 2 else 1,
-                style = TextStyle(color = colors.of { it.textMuted }, fontSize = 14.sp),
+                style = TextStyle(color = colors.of { it.textMuted }, fontSize = size(14)),
             )
         }
         if (note.title.isBlank() && note.preview.isBlank() && note.checklist.isEmpty() && note.ticked == 0) {
             Text(
                 text = "Empty note",
-                style = TextStyle(color = colors.of { it.textFaint }, fontSize = 14.sp),
+                style = TextStyle(color = colors.of { it.textFaint }, fontSize = size(14)),
             )
         }
     }

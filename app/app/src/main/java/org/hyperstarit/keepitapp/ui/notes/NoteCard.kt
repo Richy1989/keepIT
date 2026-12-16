@@ -83,6 +83,7 @@ import org.hyperstarit.keepitapp.ui.theme.KeepItColors
 import org.hyperstarit.keepitapp.ui.theme.LocalKeepItPalette
 import org.hyperstarit.keepitapp.ui.theme.NoteCardShape
 import org.hyperstarit.keepitapp.ui.theme.NoteCardStyle
+import org.hyperstarit.keepitapp.ui.theme.noteSp
 import org.hyperstarit.keepitapp.ui.theme.noteSwatch
 import java.time.Instant
 import java.time.ZoneId
@@ -237,7 +238,7 @@ fun NoteCard(
                                     text = note.title,
                                     color = KeepItColors.Text,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = 15.sp,
+                                    fontSize = noteSp(15),
                                     letterSpacing = (-0.15).sp,
                                     maxLines = 3,
                                     overflow = TextOverflow.Ellipsis,
@@ -291,8 +292,8 @@ fun NoteCard(
                                 MarkdownText(
                                     source = note.body,
                                     color = KeepItColors.Text.copy(alpha = 0.9f),
-                                    fontSize = 13.sp,
-                                    lineHeight = 19.sp,
+                                    fontSize = noteSp(13),
+                                    lineHeight = noteSp(19),
                                     maxLines = 8,
                                 )
                             }
@@ -301,7 +302,7 @@ fun NoteCard(
                             if (note.title.isNullOrBlank() && note.body.isNullOrBlank() &&
                                 note.checklistItems.isEmpty() && imageCount == 0
                             ) {
-                                Text(text = "Empty note", color = KeepItColors.TextFaint, fontSize = 13.sp)
+                                Text(text = "Empty note", color = KeepItColors.TextFaint, fontSize = noteSp(13))
                             }
 
                             // The lists it is in, in the drawer's order: each chip shows its list.
@@ -566,7 +567,7 @@ private fun ChecklistPreview(note: NoteDto) {
                 Text(
                     text = item.text,
                     color = KeepItColors.Text,
-                    fontSize = 13.sp,
+                    fontSize = noteSp(13),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = 6.dp),

@@ -38,12 +38,13 @@ class MainActivity : ComponentActivity() {
         pendingDestination.value = destinationFrom(intent)
         setContent {
             val pref by appearance.theme.collectAsState()
+            val noteTextSize by appearance.noteTextSize.collectAsState()
             val palette = paletteFor(pref, isSystemInDarkTheme())
             DisposableEffect(palette) {
                 applySystemChrome(palette)
                 onDispose {}
             }
-            KeepITAppTheme(pref) {
+            KeepITAppTheme(pref, noteTextScale = noteTextSize.scale) {
                 AppRoot(container = appContainer, pendingDestination = pendingDestination)
             }
         }

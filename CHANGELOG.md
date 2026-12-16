@@ -3,6 +3,14 @@
 What changed in each keepIT release, for people running the server and for users of the Android
 app. Earlier versions are on the [releases page](https://github.com/Richy1989/keepIT/releases).
 
+## Unreleased
+
+### ✨ New Features
+
+- Text size — note text can be drawn larger or smaller, from Settings → Text size: one choice for
+  notes in the app, one for the home-screen widget, each set per phone. Only the notes' own words
+  change size. Android (#88).
+
 ## 1.9.2
 
 ### 🔒 Security

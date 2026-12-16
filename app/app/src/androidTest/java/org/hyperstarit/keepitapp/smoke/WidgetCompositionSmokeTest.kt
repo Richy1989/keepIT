@@ -47,15 +47,20 @@ class WidgetCompositionSmokeTest {
     // so the test needs no keep rule for the class that owns it.
     private val appearance get() = context.getSharedPreferences("keepit_appearance", Context.MODE_PRIVATE)
     private var savedTheme: String? = null
+    private var savedTextSize: String? = null
 
     @Before fun captureSnapshot() {
         saved = prefs.getString("notes_json", null)
         savedTheme = appearance.getString("theme", null)
+        savedTextSize = appearance.getString("widget_text_size", null)
     }
 
     @After fun restoreSnapshot() {
         prefs.edit().apply { if (saved == null) remove("notes_json") else putString("notes_json", saved) }.apply()
         appearance.edit().apply { if (savedTheme == null) remove("theme") else putString("theme", savedTheme) }.apply()
+        appearance.edit().apply {
+            if (savedTextSize == null) remove("widget_text_size") else putString("widget_text_size", savedTextSize)
+        }.apply()
     }
 
     private fun seed(vararg notes: WidgetNote) {
@@ -121,6 +126,20 @@ class WidgetCompositionSmokeTest {
             appearance.edit().putString("theme", theme).commit()
             val views = composeWidget()
             assertTrue("header missing in $theme: ${texts(views)}", texts(views).any { it == "keepIT" })
+        }
+    }
+
+    @Test
+    fun the_widget_composes_at_every_text_size() {
+        // The widget reads its own text size (Appearance.KEY_WIDGET_TEXT_SIZE) and scales its rows'
+        // fonts by it; a size Glance's RemoteViews encoding refused would take the widget down. The
+        // keys are the stored ones (TextSizePref.key), literal so a rename fails here, plus one this
+        // build doesn't know, which must fall back rather than throw.
+        seed(WidgetNote("n1", "Sized", "body", "sky", listOf("☐ item"), ticked = 1))
+        for (size in listOf("small", "default", "large", "larger", "from-the-future")) {
+            appearance.edit().putString("widget_text_size", size).commit()
+            val views = composeWidget()
+            assertTrue("header missing at $size: ${texts(views)}", texts(views).any { it == "keepIT" })
         }
     }
 

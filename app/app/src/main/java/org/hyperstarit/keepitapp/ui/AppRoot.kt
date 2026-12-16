@@ -40,6 +40,7 @@ import org.hyperstarit.keepitapp.ui.settings.DataSettingsScreen
 import org.hyperstarit.keepitapp.ui.settings.DeviceSettingsScreen
 import org.hyperstarit.keepitapp.ui.settings.NotificationSettingsScreen
 import org.hyperstarit.keepitapp.ui.settings.SettingsRoutes
+import org.hyperstarit.keepitapp.ui.settings.TextSizeSettingsScreen
 import org.hyperstarit.keepitapp.ui.settings.SettingsScreen
 
 /** A navigation target requested from outside the app (the widget, a tray notification, a share). */
@@ -196,6 +197,9 @@ private fun MainNav(container: AppContainer, pendingDestination: MutableState<De
         }
         composable(SettingsRoutes.DATA) {
             DataSettingsScreen(container = container, onBack = { nav.popBackStack() })
+        }
+        composable(SettingsRoutes.TEXT_SIZE) {
+            TextSizeSettingsScreen(container = container, onBack = { nav.popBackStack() })
         }
         composable(SettingsRoutes.ABOUT) {
             AboutSettingsScreen(container = container, onBack = { nav.popBackStack() })

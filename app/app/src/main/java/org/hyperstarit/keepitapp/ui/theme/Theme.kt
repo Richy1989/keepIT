@@ -115,13 +115,17 @@ private val KeepItShapes = Shapes(
 
 /**
  * The app's theme: resolves [pref] to a palette, provides it to [KeepItColors] and builds the
- * Material scheme from the same tokens.
+ * Material scheme from the same tokens. [noteTextScale] is the user's note text size, which
+ * [noteSp] reads.
  */
 @Composable
-fun KeepITAppTheme(pref: ThemePref, content: @Composable () -> Unit) {
+fun KeepITAppTheme(pref: ThemePref, noteTextScale: Float = 1f, content: @Composable () -> Unit) {
     val palette = paletteFor(pref, isSystemInDarkTheme())
     val scheme = remember(palette) { colorSchemeFor(palette) }
-    CompositionLocalProvider(LocalKeepItPalette provides palette) {
+    CompositionLocalProvider(
+        LocalKeepItPalette provides palette,
+        LocalNoteTextScale provides noteTextScale,
+    ) {
         MaterialTheme(
             colorScheme = scheme,
             typography = Typography,

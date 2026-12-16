@@ -1058,7 +1058,7 @@ Compose with a shared *design language*, not shared code and not pixel-cloning**
   all use it as content. A selected state (drawer row, chip, segment, the time picker's field) is
   the web's 15% accent tint with the **theme's text colour** on it, not the web's ink: the bright
   ink on a tint over Dim's surfaces measures 4.0–4.3:1.
-- **Appearance is per device on Android, theme only.** Settings → Theme offers the web's
+- **Appearance is per device on Android.** Settings → Theme offers the web's
   four choices with the web's labels (Light, Dim, Dark, Auto); `data/Appearance.kt` keeps the
   choice in app-private prefs (`keepit_appearance`) and never sends it anywhere, so the web's
   per-account theme (`UserSettingsController`, `/api/settings`) does not follow the user to the
@@ -1068,6 +1068,17 @@ Compose with a shared *design language*, not shared code and not pixel-cloning**
   as the web's "system". The accent stays fixed (forest) — there is no accent picker. Syncing
   later would be the DTO + route + repository, writing the server's value into the same store,
   and handling `settings` in the realtime handler.
+- **Text size is per device too, and only for a note's own words.** Settings → Text size is a page
+  with two choices, each Small / Default / Large / Larger (`TextSizePref`, 0.9–1.3): one for notes
+  in the app, one for the home-screen widget, stored apart in the same prefs (#88). The note size
+  reaches composables as `LocalNoteTextScale` (provided by `KeepITAppTheme`) and is applied through
+  `noteSp()` (`ui/theme/NoteText.kt`) to the card's and the editor's title, body and checklist
+  items, line heights included; toolbars, chips, dates and labels keep their size. It scales the
+  `sp` values rather than overriding the density, so the phone's font size, and Android 14's
+  nonlinear curve, still apply on top. The widget reads its size directly
+  (`Appearance.readWidgetTextSize`), since a Glance composition is outside the app's theme, and
+  `KeepItApplication` re-renders it when the size or the theme changes. Nothing stored means
+  Default (1.0), so an update changes nothing. The web has no such setting: browser zoom covers it.
 - **The platform has to agree before Compose draws.** The choice is also handed to the system
   as the app's night mode (`UiModeManager.setApplicationNightMode`), which the system persists,
   so the launch splash and the first window come from the right `values/` or `values-night/`
