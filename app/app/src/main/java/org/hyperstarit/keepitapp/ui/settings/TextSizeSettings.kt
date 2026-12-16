@@ -10,6 +10,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
@@ -45,12 +48,27 @@ fun TextSizeSettingsScreen(container: AppContainer, onBack: () -> Unit) {
     val widgetSize by container.appearance.widgetTextSize.collectAsState()
 
     SettingsPage(title = "Text size", onBack = onBack) {
-        SettingsGroup(label = "Notes") {
+        // Each section says what it sizes inside its own card, as a heading row in the style of the
+        // main page's rows: the small-caps group label alone read as decoration, and the two cards
+        // were easy to take for one setting.
+        SettingsGroup {
+            SettingsRow(
+                icon = Icons.Outlined.Description,
+                title = "Notes in the app",
+                summary = "Note cards and the editor",
+            )
+            SettingsDivider()
             // The app's theme already provides the chosen scale, so noteSp draws the sample at it.
             NoteSample()
             SizeChoices(current = noteSize, onPick = container.appearance::setNoteTextSize)
         }
-        SettingsGroup(label = "Home-screen widget") {
+        SettingsGroup {
+            SettingsRow(
+                icon = Icons.Outlined.Widgets,
+                title = "Home-screen widget",
+                summary = "The keepIT widget's list of notes",
+            )
+            SettingsDivider()
             WidgetSample(scale = widgetSize.scale)
             SizeChoices(current = widgetSize, onPick = container.appearance::setWidgetTextSize)
         }
