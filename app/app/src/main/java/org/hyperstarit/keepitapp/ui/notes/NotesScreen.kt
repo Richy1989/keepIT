@@ -49,9 +49,14 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SyncProblem as SyncProblemIcon
+import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Delete as DeleteOutline
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Star as StarOutline
+import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
@@ -105,6 +110,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -362,21 +368,25 @@ fun NotesScreen(
                         )
                     }
                     NavigationDrawerItem(
+                        icon = { DrawerIcon(Icons.Outlined.StickyNote2) },
                         label = { Text("Notes") },
                         selected = filter.view == NotesView.ACTIVE && filter.listIds.isEmpty(),
                         onClick = { applyFilter(NotesFilter(NotesView.ACTIVE)) },
                     )
                     NavigationDrawerItem(
+                        icon = { DrawerIcon(Icons.Outlined.Alarm) },
                         label = { Text("Reminders") },
                         selected = filter.view == NotesView.REMINDERS,
                         onClick = { applyFilter(NotesFilter(NotesView.REMINDERS)) },
                     )
                     NavigationDrawerItem(
+                        icon = { DrawerIcon(Icons.Outlined.Archive) },
                         label = { Text("Archive") },
                         selected = filter.view == NotesView.ARCHIVED,
                         onClick = { applyFilter(NotesFilter(NotesView.ARCHIVED)) },
                     )
                     NavigationDrawerItem(
+                        icon = { DrawerIcon(Icons.Outlined.DeleteOutline) },
                         label = { Text("Trash") },
                         selected = filter.view == NotesView.TRASHED,
                         onClick = { applyFilter(NotesFilter(NotesView.TRASHED)) },
@@ -439,17 +449,8 @@ fun NotesScreen(
                         )
                     }
                     NavigationDrawerItem(
-                        label = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Filled.Add,
-                                    contentDescription = null,
-                                    tint = KeepItColors.TextMuted,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text("  New list", color = KeepItColors.TextMuted)
-                            }
-                        },
+                        icon = { DrawerIcon(Icons.Filled.Add) },
+                        label = { Text("New list", color = KeepItColors.TextMuted) },
                         selected = false,
                         onClick = { newListOpen = true },
                     )
@@ -461,6 +462,7 @@ fun NotesScreen(
                     // reminders post straight to the system tray instead.
                     if (!standalone) {
                         NavigationDrawerItem(
+                            icon = { DrawerIcon(Icons.Outlined.Notifications) },
                             label = { Text("Notifications") },
                             badge = { if (unread > 0) UnreadBadge(unread) },
                             selected = false,
@@ -470,21 +472,30 @@ fun NotesScreen(
                             },
                         )
                     }
-                    NavigationDrawerItem(
-                        label = { Text("Settings") },
-                        selected = false,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            onOpenSettings()
-                        },
-                    )
+                }
+                val openSettings: () -> Unit = {
+                    scope.launch { drawerState.close() }
+                    onOpenSettings()
                 }
                 // Standalone has no account to leave: its "sign out" erases the device, and that
-                // lives behind a confirmation in Settings instead.
-                if (!standalone) {
+                // lives behind a confirmation in Settings instead. With no account line to carry the
+                // gear, Settings is a row of its own, pinned below the scrolling nav all the same.
+                if (standalone) {
+                    HorizontalDivider(color = KeepItColors.BorderSubtle)
+                    NavigationDrawerItem(
+                        icon = { DrawerIcon(Icons.Outlined.Settings) },
+                        label = { Text("Settings") },
+                        selected = false,
+                        onClick = openSettings,
+                        modifier = Modifier
+                            .padding(NavigationDrawerItemDefaults.ItemPadding)
+                            .padding(top = 8.dp, bottom = 12.dp),
+                    )
+                } else {
                     DrawerAccountFooter(
                         user = (session as? SessionState.SignedIn)?.user,
                         picture = profilePicture,
+                        onOpenSettings = openSettings,
                         onSignOut = { if (pending > 0) confirmSignOut = true else signOut() },
                     )
                 }
@@ -1278,20 +1289,38 @@ private fun UnreadBadge(unread: Int) {
 }
 
 /**
- * The foot of the drawer, below the scrolling nav: who is signed in — the web account menu's
- * header, with the same avatar: their profile [picture], else their initial — and Sign out. Sign out is inset and tinted with
- * the error colour so it reads as an action, not one more place to go. [user] is null only in
- * the moment the session is changing; the account line waits for it, Sign out doesn't.
+ * A drawer row's leading icon: the fixed views, Notifications and "New list" carry one, so they
+ * line up on the same icon column as the lists' glyphs. Untinted, so the item colours it and a
+ * selected view's icon follows its label.
  */
 @Composable
-private fun DrawerAccountFooter(user: UserDto?, picture: File?, onSignOut: () -> Unit) {
+private fun DrawerIcon(icon: ImageVector) {
+    Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
+}
+
+/**
+ * The foot of the drawer, below the scrolling nav: who is signed in — the web account menu's
+ * header, with the same avatar: their profile [picture], else their initial — with the Settings
+ * gear at the end of that line, so Settings stays in reach however many lists scroll above it,
+ * and Sign out. Sign out is inset and tinted with
+ * the error colour so it reads as an action, not one more place to go. [user] is null only in
+ * the moment the session is changing; the account line (and its gear) waits for it, Sign out doesn't.
+ */
+@Composable
+private fun DrawerAccountFooter(
+    user: UserDto?,
+    picture: File?,
+    onOpenSettings: () -> Unit,
+    onSignOut: () -> Unit,
+) {
     HorizontalDivider(color = KeepItColors.BorderSubtle)
     if (user != null) {
         val name = user.displayName?.takeIf { it.isNotBlank() }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             // 22dp puts the avatar's centre on the Sign out icon's (12dp inset + 16dp + 12dp).
-            modifier = Modifier.fillMaxWidth().padding(start = 22.dp, end = 24.dp, top = 16.dp, bottom = 4.dp),
+            // The gear's 48dp touch target supplies most of the end inset.
+            modifier = Modifier.fillMaxWidth().padding(start = 22.dp, end = 12.dp, top = 16.dp, bottom = 4.dp),
         ) {
             Box(
                 contentAlignment = Alignment.Center,
@@ -1305,7 +1334,7 @@ private fun DrawerAccountFooter(user: UserDto?, picture: File?, onSignOut: () ->
                 )
                 ProfilePicture(picture)
             }
-            Column(modifier = Modifier.padding(start = 14.dp)) {
+            Column(modifier = Modifier.weight(1f).padding(start = 14.dp)) {
                 Text(
                     text = name ?: "Account",
                     color = KeepItColors.Text,
@@ -1321,6 +1350,9 @@ private fun DrawerAccountFooter(user: UserDto?, picture: File?, onSignOut: () ->
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            IconButton(onClick = onOpenSettings) {
+                Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = KeepItColors.TextMuted)
             }
         }
     }

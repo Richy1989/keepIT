@@ -3,6 +3,14 @@
 What changed in each keepIT release, for people running the server and for users of the Android
 app. Earlier versions are on the [releases page](https://github.com/Richy1989/keepIT/releases).
 
+## Unreleased
+
+### 🔧 Improvements
+
+- Every place in the side menu now has an icon, as on the web, and Settings moved to a gear beside
+  your account at the bottom of the menu, so it stays in reach however many lists you have.
+  Android.
+
 ## 1.10.0
 
 ### ✨ New Features
