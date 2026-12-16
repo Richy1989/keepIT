@@ -194,8 +194,14 @@ signed in as `test@test.com` / `Test1234#1234`. The Android app: open `app/` in 
 
 ## Support
 
-Check the **[FAQ](FAQ.md)** or [open an issue](https://github.com/Richy1989/keepIT/issues). If
-keepIT is useful to you, you can [buy me a coffee ☕](https://buymeacoffee.com/spaceelephant).
+Check the **[FAQ](FAQ.md)** or [open an issue](https://github.com/Richy1989/keepIT/issues).
+
+keepIT is free, with no accounts and no subscriptions. If it's useful to you and you'd like to say
+thanks, you can buy me a coffee. Much appreciated, never expected.
+
+<p align="center">
+  <a href="https://buymeacoffee.com/spaceelephant"><img src="docs/bymeacoffee.png" alt="Buy Me A Coffee" height="60"></a>
+</p>
 
 keepIT collects nothing: no ads, analytics or trackers ([Privacy Policy](PRIVACY.md),
 [Terms of Use](TERMS.md)). Released under the [MIT License](LICENSE). © 2026 Richard Leopold.
