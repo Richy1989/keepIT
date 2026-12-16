@@ -33,10 +33,10 @@ const css = `
     padding: 24px 28px; --device: 201px;
     background: linear-gradient(145deg,#f1e6bc 0 24%,#d2d9a4 24% 40%,#8fae83 40% 69%,#527861 69%);
   }
-  /* The desktop phone overlaps the browser's right edge. */
+  /* The phone overlaps the desktop browser's right edge and the mobile browser's lower edge. */
   .hero .phone { justify-self: end; transform: rotate(2deg) }
-  .hero.compact { grid-template-columns: 1fr; gap: 14px; padding: 15px; --device: 151px }
-  .hero.compact .phone { justify-self: center; transform: none }
+  .hero.compact { grid-template-columns: 1fr; padding: 15px; --device: 151px }
+  .hero.compact .phone { margin: -44px 21px 0 0 }
   .web { display: block; width: 100% }
   .browser { min-width: 0; border-radius:10px; overflow:hidden;
     box-shadow:0 12px 32px #12342455; background:#233c31; }
@@ -83,8 +83,8 @@ const cover = `<div class="browser"><div class="bar"><img src="${url('web/public
 const socialHeader = (label) => `<header><img src="${url('web/public/keepit-icon.svg')}"><strong>keepIT</strong><span>${label}</span></header>`;
 
 const scenes = [
-  ['light', 1000, 576, 'hero', cover],
-  ['cover-compact', 390, 616, 'hero compact', cover],
+  ['cover-desktop', 1000, 576, 'hero', cover],
+  ['cover-mobile', 390, 560, 'hero compact', cover],
   ['dark-and-android', 960, 464, 'pair',
     `<section class="panel night"><h2>Dark mode</h2>${web('dark')}</section>
      <section class="panel mobile paper"><h2>On Android</h2>${phone(1)}</section>`],

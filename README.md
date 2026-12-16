@@ -9,8 +9,8 @@
 [Run the server](#quick-start) · [Get the Android app](#get-it) · [Use Android offline](#no-server-use-it-standalone)
 
 <picture>
-  <source media="(max-width: 600px)" srcset="images/readme/cover-compact.webp">
-  <img src="images/readme/light.webp" alt="The same pinned notes on two screens. The browser shows the light notes board, and the Android phone shows the board in dark mode." width="100%">
+  <source media="(max-width: 600px)" srcset="images/readme/cover-mobile.webp">
+  <img src="images/readme/cover-desktop.webp" alt="The same pinned notes on two screens. The browser shows the light notes board, and the Android phone shows the board in dark mode." width="100%">
 </picture>
 
 [![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/richy1989/keepit)
