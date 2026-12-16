@@ -3,6 +3,13 @@
 What changed in each keepIT release, for people running the server and for users of the Android
 app. Earlier versions are on the [releases page](https://github.com/Richy1989/keepIT/releases).
 
+## Unreleased
+
+### 📦 Deployment & Docs
+
+- Updated the Android and web screenshots for the Forest Counter icon and the current app.
+  The README cover now fits both screens on desktop and mobile.
+
 ## 1.11.0
 
 ### 🔧 Improvements

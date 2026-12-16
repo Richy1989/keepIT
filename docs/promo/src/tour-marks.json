@@ -1,20 +1,19 @@
 {
   "grid": 0.6,
-  "open": 5.33,
-  "tick": 9.08,
-  "tick2": 12.11,
-  "colour": 15.4,
-  "sage": 18.54,
-  "sheetClosed": 19.76,
-  "close": 22.86,
-  "scroll": 24.89,
-  "scroll2": 29.67,
-  "faces": 31.86,
-  "end": 35.86,
+  "open": 6.59,
+  "tick": 10.77,
+  "tick2": 14.07,
+  "colour": 17.65,
+  "sage": 21.02,
+  "sheetClosed": 22.26,
+  "close": 25.43,
+  "scroll": 27.46,
+  "faces": 32.51,
   "facesBox": [
-    743,
-    1300,
-    905,
-    1368
-  ]
+    752,
+    730,
+    914,
+    798
+  ],
+  "end": 37.61
 }

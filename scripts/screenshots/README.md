@@ -13,14 +13,12 @@ F-Droid reads `fastlane/metadata` from the release tag, so new ones must be on `
 |---|---|
 | `seed-demo.sh` | Builds the demo account over the REST API. |
 | `web-shots.cjs` | Takes the four web screenshots, dark and light (Playwright). |
-| `readme-shots.cjs` | Frames the checked-in web and phone captures for the README. |
+| `readme-shots.cjs` | Frames the web and phone captures for the README and optionally exports three social graphics. |
 | `adb-ui.py` | Taps, waits and captures on the emulator by the text on screen. |
 | `finish.py` | Checks the new files and writes them where the repo keeps them. |
 
-The web half is one command. The phone half is done by hand with `adb-ui.py`, following the table
-in step 3. It is not scripted on purpose: nine screens in three themes and a widget on the launcher
-come down to swipe distances and the launcher's layout, and a script of those breaks with the next
-change to the app.
+The web half is one command. Take the phone half with `adb-ui.py`, following the table in step 3.
+The required swipes and launcher widget placement depend on the emulator's layout.
 
 ## The screenshots
 
@@ -32,13 +30,13 @@ change to the app.
 | `images/web-editor-light.png` | Web, light: "Garden visitors" open | README |
 | `images/screenshot_1.png` | A copy of `web-notes-dark.png` | Unraid template |
 | `images/screenshot_phone.png` | A copy of phone `1.png` | Unraid template |
-| `fastlane/…/phoneScreenshots/1.png` to `9.png` | The Android app, see below | F-Droid; README shows 1, 2, 3, 5, 7 |
+| `fastlane/…/phoneScreenshots/1.png` to `9.png` | The Android app, see below | F-Droid and Google Play; README shows 1, 3, 4, 7 |
 | `fastlane/…/featureGraphic.png` | The banner | F-Droid (`docs/brand/README.md` has how) |
 
 Web screenshots are 2880×1800 (a 1440×900 window at twice the density), phone ones are taken at
-1080×2400, all without an alpha channel. `finish.py` refuses any other size, and widens the phone
-ones to 1350×2400 by repeating their outermost columns: Play Console takes phone screenshots at
-9:16 only, and F-Droid uses these files. The README artwork crops away the store padding before adding a phone frame. Play takes at most eight, so `9.png`
+1080×2400. `finish.py` checks the input dimensions, exports opaque RGB images, and adds solid
+margins to make the phone screenshots 1350×2400 (9:16). The README artwork removes the margins
+before adding a phone frame. Play takes at most eight, so `9.png`
 (About) is the one it goes without.
 
 ## 1. A server with the demo account
@@ -83,7 +81,9 @@ get, it installs without the release key, and it sits beside a released keepIT a
 (cd app && VERSION_NAME=1.0.0 VERSION_CODE=1000099 ./gradlew :app:assembleMinified)
 ```
 
-Start an emulator with a 1080×2400 screen (the Pixel 7a profile), then:
+Check `adb devices -l` first. Reuse a running 1080×2400 emulator if one is available, or start a
+single instance of the Pixel 7a profile. The existing keepIT widget can be reused if its provider
+is the minified app. Then:
 
 ```bash
 P=org.hyperstarit.keepitapp.minified
@@ -101,19 +101,18 @@ localhost) and the demo account. Then take each screen with `adb-ui.py shot "$SH
 
 | File | Theme | Screen |
 |---|---|---|
-| `9.png` | Dark | Settings → About. |
-| `1.png` | Dark | The notes, at the top: the four pinned ones. Tap Refresh first. |
-| `2.png` | Dark | Scrolled to Garden visitors and Summer BBQ, three selected: long-press Summer BBQ, tap Offsite agenda and Garden visitors. |
-| `5.png` | Dark | "Lisbon trip" open in the editor (its travel background, the share). |
-| `6.png` | Dark | The menu, scrolled to its top: the lists with their icons, the account at the bottom. |
-| `8.png` | Light | Settings. |
-| `3.png` | Light | The notes, at the top, as in `1.png`. Tap Refresh first. |
-| `4.png` | Light | "Weekend in Puglia" open in the editor. |
-| `7.png` | Light | The launcher with the keepIT widget, made taller (drag its top handle up) so it shows three notes. |
+| `1.png` | Dark | The notes board with the four pinned notes. Tap Refresh first and wait for media to load. |
+| `2.png` | Light | "Weekend in Puglia" open in the editor with both photos visible. |
+| `3.png` | Dark | "Lisbon trip" open in the editor with its checklist and share indicator. |
+| `4.png` | Light | "Garden visitors" open in the editor with its photo and voice recording. |
+| `5.png` | Dark | Reminders with the upcoming Book club entry. |
+| `6.png` | Dark | The drawer, with the list icons and the Settings gear next to the account. |
+| `7.png` | Light | The launcher with the keepIT widget tall enough to show three notes. |
+| `8.png` | Light | Settings with the Text size row visible. |
+| `9.png` | Dark | Settings → About, showing the app icon and release version. |
 
-Only the dark and the light theme are shown, each on both the web and the phone; the app starts in
-Dim, so set Dark first. That is the order to take them in, one theme after the other. The theme is
-Settings → Theme, and Settings is in the menu below the lists, so scroll the menu to reach it.
+Capture the dark screens together and then switch to Light. The app starts in Dim. Open the
+drawer's footer gear to reach Settings → Theme.
 
 What went wrong the last time:
 
@@ -142,13 +141,14 @@ What went wrong the last time:
 
 ```bash
 python scripts/screenshots/finish.py "$SHOTS"       # needs Pillow
-node scripts/screenshots/readme-shots.cjs            # rebuild images/readme/ after either half changes
+node scripts/screenshots/readme-shots.cjs "$SHOTS/social"
 python docs/brand/render_feature_graphic.py         # only if note cards or their colours changed
 ```
 
 `finish.py` writes the web and phone files and the two Unraid copies, and takes one half alone
-when `$SHOTS` holds only `web/` or only `phone/`. Then read `README.md`'s alt texts against the
-new pictures, and add a line to `CHANGELOG.md` under Deployment & Docs.
+when `$SHOTS` holds only `web/` or only `phone/`. The README renderer checks that both screens
+fit on the desktop and compact covers. The optional output path receives three social PNGs.
+Check the README alt text against the new pictures and add a changelog entry under Deployment & Docs.
 
 ## 5. Clean up
 
@@ -158,4 +158,5 @@ adb shell pm clear org.hyperstarit.keepitapp.minified
 docker rm -fv keepit-shots && docker rmi keepit-shots:local
 ```
 
-and take the widget off the emulator's home screen.
+Remove the widget if you added it for this run. Shut down the capture emulator when it is no longer
+in use.

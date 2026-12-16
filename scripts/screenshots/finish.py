@@ -11,17 +11,16 @@ without an alpha channel and losslessly optimised: the stores show these as they
 and a screencap carries an alpha channel that nothing uses. The Unraid template links two of them
 under names of their own, so those are written as byte-for-byte copies.
 
-Phone shots are then widened from the emulator's 1080x2400 to 1350x2400, because Google Play takes
-phone screenshots only at 9:16. The 135 pixels added on each side repeat the screen's outermost
-column, row by row, so each screen keeps its own margin in its own theme (the status bar, a note's
-colour, the wallpaper) and nothing on it is scaled. The README renderer crops this padding back off.
+Phone shots are widened from the emulator's 1080x2400 to 1350x2400 for Google's 9:16 portrait format.
+Solid margins take their colour from the sides of each screen. The screenshot stays at its original
+size, and the README renderer crops the margins back off.
 
 Needs Pillow, the same as docs/brand/render_feature_graphic.py.
 """
 import sys
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageStat
 
 REPO = Path(__file__).resolve().parents[2]
 IMAGES = REPO / "images"
@@ -38,15 +37,18 @@ UNRAID_COPIES = {"screenshot_1.png": IMAGES / "web-notes-dark.png", "screenshot_
 
 
 def widen(image, width):
-    """`image` centred in `width`, its first and last columns repeated out to the new edges."""
+    """Centre the original screen inside margins sampled from its background."""
     left = (width - image.width) // 2
     right = width - image.width - left
     wide = Image.new("RGB", (width, image.height))
+    # Sample below the status bar and above the navigation bar. The median ignores small
+    # details at the edges, including the shapes in a note's patterned background.
+    top, bottom = image.height // 8, 7 * image.height // 8
+    left_color = tuple(ImageStat.Stat(image.crop((0, top, 8, bottom))).median)
+    right_color = tuple(ImageStat.Stat(image.crop((image.width - 8, top, image.width, bottom))).median)
+    wide.paste(left_color, (0, 0, left, image.height))
     wide.paste(image, (left, 0))
-    edge = Image.Resampling.NEAREST
-    wide.paste(image.crop((0, 0, 1, image.height)).resize((left, image.height), edge), (0, 0))
-    last = image.crop((image.width - 1, 0, image.width, image.height)).resize((right, image.height), edge)
-    wide.paste(last, (left + image.width, 0))
+    wide.paste(right_color, (width - right, 0, width, image.height))
     return wide
 
 

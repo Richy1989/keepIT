@@ -65,33 +65,27 @@ npm run render      # out/keepit-promo-landscape.mp4 and out/keepit-promo-portra
 
 ## In the README
 
-The README shows its own cut of the landscape video, `npm run render:readme`: the same video from
-1.5 s on, when the phone, the caption and the logo are all in. GitHub's player shows a video's first
-frame until it is played, and the full video's first frame is still empty background. The cut
-starts on a beat of the music, and keeps it: GitHub never plays a video by itself, so the sound
-only comes when someone presses play.
+The README links to its cut of the landscape video, made with `npm run render:readme`. It starts
+1.5 s in, when the phone, caption and logo are already visible.
 
-GitHub plays a video in a README only when it was uploaded to GitHub, not one stored in the
-repository, so it takes both:
+Copy that cut to `docs/video/keepit-promo-readme.mp4`. To embed it directly in the README, upload
+the video to GitHub and use the attachment URL:
 
-1. Copy `out/keepit-promo-readme.mp4` to `docs/video/keepit-promo-readme.mp4`. That is the one video
-   in git: the root `.gitignore` keeps every other video out and lets that folder through.
-2. Upload the same file: on github.com, drag it into a new issue's text box (and leave the issue
+1. On github.com, drag the file into a new issue's text box (and leave the issue
    unsubmitted). GitHub answers with a `https://github.com/user-attachments/assets/…` link. Videos
    may be 10 MB on a free plan.
-3. Put that link on a line of its own in `README.md`, in place of the old one: GitHub shows it as a
+2. Put that link on a line of its own in `README.md`, in place of the file link. GitHub shows it as a
    player.
 
 ## On YouTube and F-Droid
 
-The portrait video is on YouTube as a Short, https://www.youtube.com/watch?v=Ml5dyDoTC9w, and
-`docs/video/keepit-promo-portrait.mp4` keeps the file that was uploaded. F-Droid's listing links it:
-`fastlane/metadata/android/en-US/video.txt` holds the link, which F-Droid reads from a release tag,
-so it shows from the next release on. The link is in the plain `watch?v=` form, which apps such as
-NewPipe open as readily as YouTube's own; Play's preview video field takes it in that form too.
+The latest local portrait export is `docs/video/keepit-promo-portrait.mp4`. The current published
+Short is https://www.youtube.com/watch?v=Ml5dyDoTC9w. F-Droid reads its video link from
+`fastlane/metadata/android/en-US/video.txt` at a release tag. The plain `watch?v=` link works in
+NewPipe, YouTube and Play Console's preview video field.
 
-After a new render, upload the new file, replace the copy in `docs/video/`, and put the new link in
-`video.txt` before the release is tagged.
+For a new campaign, upload the local portrait export and put its new link in `video.txt` before
+tagging the release.
 
 ## Where things are
 

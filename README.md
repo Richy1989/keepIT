@@ -34,14 +34,14 @@ at all.
 - 📱 **Offline Android app** with a home-screen widget, with or without a server.
 - 🔒 **Your data** stays on your server or phone. Export and restore it as a ZIP.
 
-https://github.com/user-attachments/assets/8c5d0574-b9ed-4ab7-aac6-e54ae903551c
+[Watch the keepIT demo](docs/video/keepit-promo-readme.mp4)
 
 <p align="center">
   <a href="images/web-editor-light.png"><img src="images/web-editor-light.png" alt="Garden visitors open in light mode, with a hummingbird photo and a voice recording" width="390"></a>
   <a href="images/web-editor-dark.png"><img src="images/web-editor-dark.png" alt="Weekend in Puglia open in dark mode, with photos from the trip" width="390"></a>
 </p>
 <p align="center">
-  <img src="images/readme/android-notes.webp" alt="Two Android screens showing pinned notes in light mode and three notes selected together in dark mode" width="390">
+  <img src="images/readme/android-notes.webp" alt="Pinned notes in dark mode on Android, and a light note with a hummingbird photo and a voice recording" width="390">
   <img src="images/readme/android-checklist-widget.webp" alt="Two Android screens showing the shared Lisbon trip checklist and the keepIT home-screen widget" width="390">
 </p>
 

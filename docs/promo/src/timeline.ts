@@ -22,7 +22,9 @@ export const FACES_BOX = marks.facesBox as [number, number, number, number];
 
 type Clip = { beat: number; from: number; to: number };
 
-const scroll2 = marks.scroll2 ?? marks.faces - 1.2;
+const scroll2 = 'scroll2' in marks && typeof marks.scroll2 === 'number'
+  ? marks.scroll2
+  : marks.faces - 1.2;
 
 const CLIPS: Clip[] = [
   // 0: the notes, at rest.
