@@ -1,0 +1,1 @@
+New: Settings → Text size makes note text larger or smaller, with one choice for notes in the app and one for the home-screen widget.
