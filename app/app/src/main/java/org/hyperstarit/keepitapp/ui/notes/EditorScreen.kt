@@ -143,6 +143,7 @@ import org.hyperstarit.keepitapp.data.ServerFeatures
 import org.hyperstarit.keepitapp.data.UpdateNoteDto
 import org.hyperstarit.keepitapp.data.checklistFromText
 import org.hyperstarit.keepitapp.data.mergeChecklist
+import org.hyperstarit.keepitapp.data.moveCaret
 import org.hyperstarit.keepitapp.data.newChecklistRowId
 import org.hyperstarit.keepitapp.data.offline.changedFields
 import org.hyperstarit.keepitapp.data.rowsToSave
@@ -622,7 +623,7 @@ fun EditorScreen(
                 // and keeps what someone else ticked, added or deleted meanwhile ([mergeChecklist]).
                 repo.update(
                     current.id,
-                    dto.copy(checklistBase = savedContent?.checklistItems),
+                    dto.copy(bodyBase = savedContent?.body.orEmpty(), checklistBase = savedContent?.checklistItems),
                     fields = savedContent?.let { changedFields(it, dto) },
                 )
                 persistedContent = content
@@ -696,11 +697,56 @@ fun EditorScreen(
         if (changedFields(savedContent!!, currentContent()).isEmpty()) persistedContent = contentSignature()
     }
 
-    val liveRows = live?.checklistItems
-    LaunchedEffect(liveRows, loaded, mergesLive) {
-        if (!loaded || !mergesLive || liveRows == null) return@LaunchedEffect
+    /**
+     * The same for the rest of the note: each part this editor hasn't changed since the last save
+     * takes what the note has now, so the editor doesn't go on showing, and typing into, a text
+     * someone else has moved on from. A part with something unsaved keeps it; the save that follows
+     * is merged by the server ([UpdateNoteDto.bodyBase]) and comes back through here.
+     */
+    fun takeInRemoteText(remote: UpdateNoteDto) {
+        val saved = savedContent ?: return
+        val mine = currentContent()
+        if (remote.type != saved.type) {
+            // Switched between text and checklist: the content is in its other form as a whole.
+            if (changedFields(saved, mine).isNotEmpty()) return
+            type = remote.type
+            body = TextFieldValue(remote.body.orEmpty())
+            items.clear()
+            remote.checklistItems.orEmpty().forEach { items.add(EditableItem(it.id, it.text, it.isChecked, it.indent, caret = 0)) }
+            savedContent = saved.copy(type = remote.type, body = remote.body, checklistItems = remote.checklistItems)
+        } else {
+            if (mine.title == saved.title && remote.title != saved.title) {
+                title = remote.title.orEmpty()
+                savedContent = savedContent!!.copy(title = remote.title)
+            }
+            if (mine.body == saved.body && remote.body != saved.body) {
+                val text = remote.body.orEmpty()
+                body = TextFieldValue(
+                    text,
+                    TextRange(moveCaret(body.text, text, body.selection.start), moveCaret(body.text, text, body.selection.end)),
+                )
+                savedContent = savedContent!!.copy(body = remote.body)
+            }
+            if (mine.color == saved.color && remote.color != saved.color) {
+                color = remote.color
+                savedContent = savedContent!!.copy(color = remote.color)
+            }
+            if (mine.background == saved.background && remote.background != saved.background) {
+                background = remote.background
+                savedContent = savedContent!!.copy(background = remote.background)
+            }
+        }
+        if (changedFields(savedContent!!, currentContent()).isEmpty()) persistedContent = contentSignature()
+    }
+
+    val liveContent = live?.asSaved()
+    LaunchedEffect(liveContent, loaded, mergesLive) {
+        if (!loaded || liveContent == null) return@LaunchedEffect
         // Behind any save in progress, so the base it compares against is the one that save leaves.
-        saveMutex.withLock { takeInRemoteRows(liveRows) }
+        saveMutex.withLock {
+            takeInRemoteText(liveContent)
+            if (mergesLive) takeInRemoteRows(liveContent.checklistItems.orEmpty())
+        }
     }
 
     /**

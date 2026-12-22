@@ -27,6 +27,7 @@ import org.hyperstarit.keepitapp.data.NoteDto
 import org.hyperstarit.keepitapp.data.NoteMediaDto
 import org.hyperstarit.keepitapp.data.ServerFeatures
 import org.hyperstarit.keepitapp.data.SetNoteListsDto
+import org.hyperstarit.keepitapp.data.plainErrorText
 import retrofit2.HttpException
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -47,11 +48,15 @@ enum class SyncStatus { IDLE, SYNCING, OFFLINE }
  * itself — rather than retrying on the next trigger, straight back into the limit.
  *
  * Failure policy per op: network/5xx stops the run (the queue keeps its head and a later trigger
- * retries); a 401 defers to the session (queue retained — re-login resumes replay); any other 4xx
- * is permanent for that op, which is dropped with a message on [syncErrors] so the user learns a
+ * retries); a 401 defers to the session (queue retained — re-login resumes replay). Any other 4xx
+ * is taken for the server's word only once it is known to be the server's: a proxy whose server is
+ * down for an update answers 404 or 403 too, and believing it threw away the whole queue. So keepIT
+ * is asked for its version ([keepItAnswers]) and the op sent once more; without an answer the run
+ * stops like any outage, and a second refusal is permanent for that op, which is dropped with a message on [syncErrors] so the user learns a
  * change didn't stick (e.g. the note was deleted on another device). Nothing the user made is
  * dropped with it: a refused image goes to the gallery, a refused note's text to Documents
- * ([NoteTextRescue]). What stopped a run is handed
+ * ([NoteTextRescue]). An op the server fails on every time (5xx) while it answers otherwise is
+ * reported as [SyncProblem.StuckChange], for the user to skip, with the same rescue. What stopped a run is handed
  * to [ConnectivityMonitor.markOffline] as a [SyncProblem], so "offline" can say why.
  *
  * In standalone mode ([isStandalone]) there is no server, so every run is a no-op and the outbox is
@@ -98,6 +103,9 @@ class SyncEngine(
 
     /** Human-readable messages for ops dropped as permanently failed. */
     val syncErrors = MutableSharedFlow<String>(extraBufferCapacity = 8)
+
+    /** How often in a row the op at the head failed with a server error while the server was up. */
+    private var failing: Pair<String, Int>? = null
 
     private val syncMutex = Mutex()
     private val gate = SyncGate(System::currentTimeMillis)
@@ -175,6 +183,8 @@ class SyncEngine(
     /** Drains the queue (permanent 4xx drops count as drained). */
     private suspend fun replay(): Replay {
         var sent = 0
+        // The op refused a moment ago, by what then proved to be keepIT.
+        var refusedOnce: String? = null
         while (true) {
             val op = outbox.peek() ?: return Replay(drained = true, sent = sent)
             try {
@@ -265,41 +275,91 @@ class SyncEngine(
                         return Replay(drained = false, sent = sent)
                     }
 
-                    t is HttpException && t.code() in 400..499 && t.code() != 429 -> {
-                        // Clean-up before the op leaves the queue: a crash in between then leaves
-                        // an op whose file is gone (dropped on the next run), never an orphan file.
-                        var rescued = false
-                        when (op) {
-                            // The op is going away for good, so its staged bytes go with it —
-                            // otherwise every rejected image leaks a file into staging forever.
-                            // To the gallery first, though: for a photo taken offline or in
-                            // standalone mode, the staged file is the only copy there is.
-                            is PendingOp.AttachMedia -> {
-                                rescued = staging.rescueToGallery(op.stagedPath)
-                                staging.delete(op.stagedPath)
+                    t is HttpException && isRefusal(t.code()) -> {
+                        if (refusedOnce != op.opId) {
+                            if (!keepItAnswers()) {
+                                stopped(t)
+                                return Replay(drained = false, sent = sent)
                             }
-                            // The same for text: a refused create or edit is dropped, and the
-                            // refetch that follows replaces the phone's copy with the server's. For
-                            // a note written offline or in standalone mode, this op was the only copy.
-                            is PendingOp.Create, is PendingOp.Update -> rescued = textRescue.rescue(op)
-                            // Everything still naming the list would be refused in turn.
-                            is PendingOp.CreateList -> {
-                                outbox.forgetList(op.tempId)
-                                updater.onListDropped(op.tempId)
-                            }
-                            else -> Unit
+                            refusedOnce = op.opId
+                            continue
                         }
-                        outbox.removeFirst(op.opId)
-                        syncErrors.tryEmit(permanentFailureMessage(op, t.code(), rescued))
+                        val said = runCatching { t.response()?.errorBody()?.string() }.getOrNull()?.let(::plainErrorText)
+                        val rescued = giveUp(op)
+                        syncErrors.tryEmit(permanentFailureMessage(op, t.code(), rescued, said))
                     }
 
                     else -> {
-                        stopped(t)
+                        stopped(t, stuckOn(op, t))
                         return Replay(drained = false, sent = sent)
                     }
                 }
             }
         }
+    }
+
+    /**
+     * Takes [op] out of the queue for good, saving what only it held. The clean-up comes before the
+     * op leaves the queue: a crash in between then leaves an op whose file is gone (dropped on the
+     * next run), never an orphan file.
+     *
+     * @return whether anything was saved to the phone's own folders.
+     */
+    private suspend fun giveUp(op: PendingOp): Boolean {
+        var rescued = false
+        when (op) {
+            // The op is going away for good, so its staged bytes go with it — otherwise every
+            // rejected image leaks a file into staging forever. To the gallery first, though: for a
+            // photo taken offline or in standalone mode, the staged file is the only copy there is.
+            is PendingOp.AttachMedia -> {
+                rescued = staging.rescueToGallery(op.stagedPath)
+                staging.delete(op.stagedPath)
+            }
+            // The same for text: a refused create or edit is dropped, and the refetch that follows
+            // replaces the phone's copy with the server's. For a note written offline or in
+            // standalone mode, this op was the only copy.
+            is PendingOp.Create, is PendingOp.Update -> rescued = textRescue.rescue(op)
+            // Everything still naming the list would be refused in turn.
+            is PendingOp.CreateList -> {
+                outbox.forgetList(op.tempId)
+                updater.onListDropped(op.tempId)
+            }
+            else -> Unit
+        }
+        outbox.removeFirst(op.opId)
+        return rescued
+    }
+
+    /** Whether keepIT itself is there, not only something in front of it. */
+    private suspend fun keepItAnswers(): Boolean = try {
+        client.api.meta().version.isNotBlank()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * [op] as a [SyncProblem.StuckChange] when the server has failed on it [STUCK_AFTER] runs in a
+     * row and answers otherwise; null while it may still be an outage.
+     */
+    private suspend fun stuckOn(op: PendingOp, t: Throwable): SyncProblem? {
+        if (t !is HttpException || t.code() < 500 || !keepItAnswers()) return null
+        val times = (failing?.takeIf { it.first == op.opId }?.second ?: 0) + 1
+        failing = op.opId to times
+        return if (times < STUCK_AFTER) null else SyncProblem.StuckChange(op.opId, describe(op), t.code())
+    }
+
+    /**
+     * Goes on without the change the server can't save, at the user's word. Its text or image is
+     * saved to the phone first; nothing happens when it went through meanwhile.
+     */
+    suspend fun skipStuck(problem: SyncProblem.StuckChange) {
+        syncMutex.withLock {
+            val op = outbox.peek()?.takeIf { it.opId == problem.opId } ?: return@withLock
+            syncErrors.tryEmit("Skipped ${problem.what}.${keptNote(op, giveUp(op))}")
+        }
+        kick()
     }
 
     /**
@@ -337,14 +397,14 @@ class SyncEngine(
      * widget's broadcast window closing) is left out: it says nothing about the server, and would
      * otherwise leave the app announcing a failure that never happened.
      */
-    private fun stopped(t: Throwable) {
+    private fun stopped(t: Throwable, known: SyncProblem? = null) {
         if (t is CancellationException) return
         rateLimitWaitMs(t)?.let { wait ->
             gate.rateLimited(wait)
             // A pass that wasn't started by a kick (the widget's) has no loop to retry it.
             kick()
         }
-        val problem = syncProblemOf(t, client.baseUrl?.toHttpUrlOrNull()?.host)
+        val problem = known ?: syncProblemOf(t, client.baseUrl?.toHttpUrlOrNull()?.host)
         Log.w(TAG, "Sync stopped: ${problem.message}", t)
         connectivity.markOffline(problem)
     }
@@ -360,24 +420,35 @@ class SyncEngine(
         else -> null
     }
 
-    private fun permanentFailureMessage(op: PendingOp, code: Int, rescued: Boolean): String {
-        val what = when (op) {
-            is PendingOp.Create -> "creating a note"
-            is PendingOp.Update -> "an edit"
-            is PendingOp.SetState -> "a note change"
-            is PendingOp.SetLists -> "a list change"
-            is PendingOp.SetReminder -> "a reminder"
-            is PendingOp.ClearReminder -> "a reminder change"
-            is PendingOp.Delete -> "a deletion"
-            is PendingOp.EmptyTrash -> "emptying the trash"
-            is PendingOp.AttachMedia -> "an image"
-            is PendingOp.DeleteMedia -> "removing an image"
-            is PendingOp.CreateList -> "creating a list"
-            is PendingOp.UpdateList -> "renaming a list"
-            is PendingOp.DeleteList -> "deleting a list"
-            is PendingOp.MoveNote -> "moving a note"
-            is PendingOp.SetNoteOrder -> "the note order"
-        }
+    private fun describe(op: PendingOp): String = when (op) {
+        is PendingOp.Create -> "creating a note"
+        is PendingOp.Update -> "an edit"
+        is PendingOp.SetState -> "a note change"
+        is PendingOp.SetLists -> "a list change"
+        is PendingOp.SetReminder -> "a reminder"
+        is PendingOp.ClearReminder -> "a reminder change"
+        is PendingOp.Delete -> "a deletion"
+        is PendingOp.EmptyTrash -> "emptying the trash"
+        is PendingOp.AttachMedia -> if (op.isAudio) "a voice note" else "an image"
+        is PendingOp.DeleteMedia -> "removing an image"
+        is PendingOp.CreateList -> "creating a list"
+        is PendingOp.UpdateList -> "renaming a list"
+        is PendingOp.DeleteList -> "deleting a list"
+        is PendingOp.MoveNote -> "moving a note"
+        is PendingOp.SetNoteOrder -> "the note order"
+    }
+
+    /** Where the content of a dropped [op] went; empty when there was none to save. */
+    private fun keptNote(op: PendingOp, rescued: Boolean): String = when {
+        !rescued -> ""
+        op is PendingOp.AttachMedia -> " It was saved to Pictures/keepIT instead."
+        else -> " Its text was saved to Documents/keepIT."
+    }
+
+    /** [said] is the server's own sentence, when it sent one. */
+    private fun permanentFailureMessage(op: PendingOp, code: Int, rescued: Boolean, said: String?): String {
+        val kept = keptNote(op, rescued)
+        if (said != null && op is PendingOp.AttachMedia) return "Couldn't sync ${describe(op)}. $said$kept"
         val isListOp = op is PendingOp.CreateList || op is PendingOp.UpdateList || op is PendingOp.DeleteList
         val why = when (code) {
             404 -> if (isListOp) "the list no longer exists" else "the note no longer exists"
@@ -389,12 +460,7 @@ class SyncEngine(
             400 -> if (op is PendingOp.AttachMedia) "the file isn't a supported image" else "the server refused it"
             else -> "the server refused it"
         }
-        val kept = when {
-            !rescued -> ""
-            op is PendingOp.AttachMedia -> " It was saved to Pictures/keepIT instead."
-            else -> " Its text was saved to Documents/keepIT."
-        }
-        return "Couldn't sync $what — $why.$kept"
+        return "Couldn't sync ${describe(op)} — $why.$kept"
     }
 
     /**
@@ -417,5 +483,14 @@ class SyncEngine(
 
         /** Long enough for a push sent just before the write's answer to arrive; short enough not to notice. */
         const val ECHO_GRACE_MS = 300L
+
+        /** Failed runs before a change counts as stuck: a server that is only restarting is back by then. */
+        const val STUCK_AFTER = 3
     }
 }
+
+/**
+ * Whether an answer with status [code] refuses the change it answers, so that sending it again is
+ * pointless: every 4xx but the session's 401, and the two that ask for patience (408, 429).
+ */
+internal fun isRefusal(code: Int): Boolean = code in 400..499 && code != 401 && code != 408 && code != 429

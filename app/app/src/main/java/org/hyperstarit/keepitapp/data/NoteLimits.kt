@@ -62,6 +62,7 @@ object NoteLimits {
     fun clamp(dto: UpdateNoteDto): UpdateNoteDto = dto.copy(
         title = dto.title.cutTo(TITLE),
         body = dto.body.cutTo(BODY),
+        bodyBase = dto.bodyBase.cutTo(BODY),
         color = dto.color.colorOrNull(),
         checklistItems = clampItems(dto.checklistItems),
         checklistBase = clampItems(dto.checklistBase),

@@ -2,6 +2,8 @@ package org.hyperstarit.keepitapp.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -26,6 +28,7 @@ import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.io.IOException
 import java.time.Instant
+import java.util.concurrent.TimeUnit
 
 /**
  * Outcome of a refresh-token call. The distinction matters offline: only a server that actually
@@ -193,6 +196,19 @@ class ApiClient(context: Context) {
         return normalized
     }
 
+    /**
+     * Asks whether a keepIT answers at [base], without configuring it or sending it anything. Throws
+     * when none does, a web page in its place included.
+     */
+    suspend fun probe(base: String) = withContext(Dispatchers.IO) {
+        val quick = OkHttpClient.Builder().callTimeout(8, TimeUnit.SECONDS).build()
+        quick.newCall(Request.Builder().url(base + "api/meta").build()).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("The server answered HTTP ${response.code}.")
+            val meta = json.decodeFromString<MetaDto>(response.body.string())
+            if (meta.version.isBlank()) throw IOException("There is no keepIT server at this address.")
+        }
+    }
+
     private fun buildApi(base: String): KeepItApi {
         val client = bareClient.newBuilder()
             .addInterceptor(AuthInterceptor())
@@ -349,12 +365,12 @@ class ApiClient(context: Context) {
 
         /**
          * Makes a user-entered address usable as a Retrofit base URL: adds a scheme when missing
-         * (http, since self-hosted LAN/emulator setups are the common bare-address case) and the
-         * required trailing slash.
+         * (https; [findServer] looks at http when nothing answers there) and the required trailing
+         * slash.
          */
         fun normalizeServerUrl(input: String): String {
             var url = input.trim()
-            if (!url.contains("://")) url = "http://$url"
+            if (!url.contains("://")) url = "https://$url"
             if (!url.endsWith("/")) url += "/"
             return url
         }
@@ -370,6 +386,13 @@ fun apiErrorMessage(t: Throwable, fallback: String): String {
     val body = runCatching { t.response()?.errorBody()?.string() }.getOrNull() ?: return fallback
     return errorBodyMessage(body) ?: fallback
 }
+
+/**
+ * The sentence in a refusal the server sent as plain text, as the media endpoints do ("There is no
+ * storage space left …"). Null for anything else: a proxy's HTML page, a JSON body, nothing at all.
+ */
+internal fun plainErrorText(body: String): String? =
+    body.trim().removeSurrounding("\"").takeIf { it.length in 1..200 && it[0] !in "<{[" && '\n' !in it }
 
 /**
  * The message in an API error body, as the web's `apiError.ts` reads one: the messages of a

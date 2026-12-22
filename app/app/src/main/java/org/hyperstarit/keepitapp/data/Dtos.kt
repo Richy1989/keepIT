@@ -336,6 +336,12 @@ data class UpdateNoteDto(
     val type: String,
     val title: String? = null,
     val body: String? = null,
+    /**
+     * The text this edit started from, empty when there was none. With it, the server applies only
+     * the lines that differ between this and [body] to the text as it is now, so what someone else
+     * wrote meanwhile survives; without it, and on a server from before it, the text is replaced whole.
+     */
+    val bodyBase: String? = null,
     val color: String? = null,
     /** The background image's name ([NoteDto.background]); set only when [fields] names it. */
     val background: String? = null,

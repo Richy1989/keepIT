@@ -221,10 +221,19 @@ fun coalesce(ops: List<PendingOp>, incoming: PendingOp): List<PendingOp> {
                 // checklist: the server has seen neither, and the later edit's base is the earlier's result.
                 val earlierSetsChecklist =
                     earlier != null && (earlier.dto.fields ?: NoteFields.SET_BY_DEFAULT).contains(NoteFields.CHECKLIST_ITEMS)
+                // The same for the text it started from.
+                val earlierSetsBody =
+                    earlier != null && (earlier.dto.fields ?: NoteFields.SET_BY_DEFAULT).contains(NoteFields.BODY)
+                val bodyBase = if (earlierSetsBody) earlier!!.dto.bodyBase else incoming.dto.bodyBase
                 val checklistBase = if (earlierSetsChecklist) earlier!!.dto.checklistBase else incoming.dto.checklistBase
                 ops.filterNot { it is PendingOp.Update && it.noteId == id } +
                     incoming.copy(
-                        dto = incoming.dto.copy(fields = fields, background = background, checklistBase = checklistBase),
+                        dto = incoming.dto.copy(
+                            fields = fields,
+                            background = background,
+                            bodyBase = bodyBase,
+                            checklistBase = checklistBase,
+                        ),
                     )
             }
 

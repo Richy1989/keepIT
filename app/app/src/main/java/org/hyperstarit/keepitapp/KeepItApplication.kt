@@ -6,6 +6,7 @@ import androidx.glance.appwidget.updateAll
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
@@ -15,6 +16,7 @@ import kotlinx.coroutines.sync.withLock
 import org.hyperstarit.keepitapp.data.ApiClient
 import org.hyperstarit.keepitapp.data.AppMode
 import org.hyperstarit.keepitapp.data.Appearance
+import org.hyperstarit.keepitapp.data.DocumentSaver
 import org.hyperstarit.keepitapp.data.NotesRepository
 import org.hyperstarit.keepitapp.data.ProfileImage
 import org.hyperstarit.keepitapp.data.RealtimeClient
@@ -28,6 +30,7 @@ import org.hyperstarit.keepitapp.data.offline.NoteTextRescue
 import org.hyperstarit.keepitapp.data.offline.Outbox
 import org.hyperstarit.keepitapp.data.portability.PortabilityRepository
 import org.hyperstarit.keepitapp.data.offline.SyncEngine
+import org.hyperstarit.keepitapp.data.offline.rescueFileName
 import org.hyperstarit.keepitapp.notifications.AppNotifications
 import org.hyperstarit.keepitapp.notifications.ReminderScheduler
 import org.hyperstarit.keepitapp.notifications.ServerNotificationsWatcher
@@ -70,12 +73,28 @@ class AppContainer(context: Context) {
         apiClient.api.profileImage(userId)
     }
 
-    private val localStore = LocalStore(context.applicationContext)
+    /** What went wrong reading this phone's own data at start, for the notes screen to say once; null for nothing. */
+    val storeProblem = MutableStateFlow<String?>(null)
+
+    private val localStore = LocalStore(File(context.filesDir, "offline")) { fileName, content ->
+        // Only what never reached the server is worth keeping: the rest is fetched again. In
+        // standalone mode the queue is the record of everything, so there it is all of it.
+        if (fileName == "outbox.json") {
+            val saved = DocumentSaver.save(
+                context.applicationContext,
+                rescueFileName("keepIT unreadable changes", System.currentTimeMillis()).removeSuffix(".md") + ".json",
+                content,
+                "application/json",
+            )
+            storeProblem.value = "Some changes on this phone couldn't be read." +
+                if (saved) " What was stored was saved to Documents/keepIT." else ""
+        }
+    }
     private val outbox = Outbox(localStore)
     private val mediaStaging = MediaStaging(context.applicationContext)
     val connectivity = ConnectivityMonitor(context.applicationContext)
     val notesRepo =
-        NotesRepository(apiClient, context.applicationContext, localStore, outbox, appScope, mediaStaging)
+        NotesRepository(apiClient, context.applicationContext, localStore, outbox, appScope, mediaStaging) { appMode.isStandalone }
     /** What the connected server can do, by its version (see the class doc). */
     val serverFeatures = ServerFeatures(context.applicationContext, apiClient)
 

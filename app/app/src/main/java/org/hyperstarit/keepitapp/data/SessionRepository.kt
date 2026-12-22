@@ -99,6 +99,9 @@ class SessionRepository(private val client: ApiClient, private val mode: AppMode
             }
         }
 
+    /** Works out which address the user means (see [findServer]); sends it nothing of theirs. */
+    suspend fun findServer(input: String): ServerAddress = findServer(input, client::probe)
+
     suspend fun register(serverUrl: String, email: String, password: String, displayName: String?): Result<Unit> =
         authenticate(serverUrl) {
             client.api.register(RegisterRequestDto(email, password, displayName?.takeIf { it.isNotBlank() }))

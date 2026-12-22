@@ -99,6 +99,7 @@ class NotesRepository(
     private val outbox: Outbox,
     private val scope: CoroutineScope,
     private val staging: MediaStaging,
+    private val isStandalone: () -> Boolean,
 ) : SyncEngine.CacheUpdater {
 
     private val widgetPrefs = appContext.getSharedPreferences("keepit_widget", Context.MODE_PRIVATE)
@@ -176,11 +177,21 @@ class NotesRepository(
         diskLoad.withLock {
             if (loadedFromDisk) return@withLock
             outbox.load()
-            store.loadCache()?.let { snapshot ->
+            val snapshot = store.loadCache()
+            if (snapshot != null) {
                 cacheUserId = snapshot.userId
                 cache.value = snapshot.notes
                 cachedLists.value = snapshot.lists
                 storedNoteOrder.value = snapshot.noteOrder
+            } else {
+                // No cache, or one that can't be read, beside queued changes: those are shown, and in
+                // standalone mode they are every note there is. They stay with whoever made them.
+                val queued = outbox.snapshot()
+                if (queued.isNotEmpty()) {
+                    cacheUserId = if (isStandalone()) STANDALONE_OWNER else client.loadLastUser()?.id.orEmpty()
+                    cache.value = queued.fold(emptyList(), ::applyOp)
+                    cachedLists.value = queued.fold(emptyList(), ::applyListOp)
+                }
             }
             loadedFromDisk = true
         }

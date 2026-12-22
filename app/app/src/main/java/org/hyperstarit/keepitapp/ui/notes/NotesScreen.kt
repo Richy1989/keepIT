@@ -80,6 +80,7 @@ import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -232,6 +233,15 @@ fun NotesScreen(
     LaunchedEffect(Unit) {
         container.syncEngine.syncErrors.collect { snackbarHostState.showSnackbar(it) }
     }
+    val storeProblem by container.storeProblem.collectAsState()
+    LaunchedEffect(storeProblem) {
+        val message = storeProblem ?: return@LaunchedEffect
+        // Until it is dismissed: it is said once, and someone has to act on it.
+        snackbarHostState.showSnackbar(message, withDismissAction = true, duration = SnackbarDuration.Indefinite)
+        container.storeProblem.value = null
+    }
+    // A change the server fails on every time, while the question whether to go on without it is up.
+    var skipTarget by remember { mutableStateOf<SyncProblem.StuckChange?>(null) }
     val accessibility = LocalAccessibilityManager.current
     LaunchedEffect(trashedNote) {
         val id = trashedNote ?: return@LaunchedEffect
@@ -628,7 +638,13 @@ fun NotesScreen(
                     }
                     // Standalone changes are never "waiting to sync" — they are simply saved.
                     if (!standalone) {
-                        SyncStatusStrip(isOnline = isOnline, problem = syncProblem, pending = pending, syncStatus = syncStatus)
+                        SyncStatusStrip(
+                            isOnline = isOnline,
+                            problem = syncProblem,
+                            pending = pending,
+                            syncStatus = syncStatus,
+                            onSkip = { skipTarget = it },
+                        )
                     }
                     NotificationsOffBanner(notes = allNotes)
                 }
@@ -962,6 +978,17 @@ fun NotesScreen(
                 }
             },
             onDismiss = { editTarget = null },
+        )
+    }
+
+    skipTarget?.let { stuck ->
+        SkipStuckDialog(
+            problem = stuck,
+            onDismiss = { skipTarget = null },
+            onSkip = {
+                skipTarget = null
+                scope.launch { container.syncEngine.skipStuck(stuck) }
+            },
         )
     }
 
@@ -1379,10 +1406,17 @@ private fun DrawerAccountFooter(
  *
  * Offline while the phone has a network carries a [problem], and the line is that instead: "Can't
  * find keepit.example.com on this network" sends someone to their phone's DNS, where "Offline"
- * sent them to a server that was fine.
+ * sent them to a server that was fine. A change that holds the others up can be skipped from here
+ * ([onSkip]).
  */
 @Composable
-private fun SyncStatusStrip(isOnline: Boolean, problem: SyncProblem?, pending: Int, syncStatus: SyncStatus) {
+private fun SyncStatusStrip(
+    isOnline: Boolean,
+    problem: SyncProblem?,
+    pending: Int,
+    syncStatus: SyncStatus,
+    onSkip: (SyncProblem.StuckChange) -> Unit,
+) {
     val changes = if (pending == 1) "1 change" else "$pending changes"
     val text = when {
         syncStatus == SyncStatus.SYNCING && pending > 0 -> "Syncing $changes…"
@@ -1410,8 +1444,33 @@ private fun SyncStatusStrip(isOnline: Boolean, problem: SyncProblem?, pending: I
             tint = KeepItColors.TextFaint,
             modifier = Modifier.padding(end = 8.dp).size(14.dp),
         )
-        Text(text = text, color = KeepItColors.TextMuted, fontSize = 12.sp)
+        Text(text = text, color = KeepItColors.TextMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+        if (problem is SyncProblem.StuckChange && !isOnline) {
+            TextButton(onClick = { onSkip(problem) }) {
+                Text("Skip it", color = KeepItColors.AccentInk, fontSize = 12.sp)
+            }
+        }
     }
+}
+
+/** Asks before going on without a change the server can't save. */
+@Composable
+private fun SkipStuckDialog(problem: SyncProblem.StuckChange, onDismiss: () -> Unit, onSkip: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = KeepItColors.Surface,
+        title = { Text("Skip this change?") },
+        text = {
+            Text(
+                text = "The server fails on ${problem.what} every time (HTTP ${problem.code}), and your other " +
+                    "changes wait behind it. Skipping gives this one up and syncs the rest. A note's text is " +
+                    "saved to Documents/keepIT first, an image to Pictures/keepIT.",
+                color = KeepItColors.TextMuted,
+            )
+        },
+        confirmButton = { TextButton(onClick = onSkip) { Text("Skip", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Keep trying", color = KeepItColors.TextMuted) } },
+    )
 }
 
 /** The note id a grid item's key stands for: a note is keyed by its id; labels and strips stand for none (no note has their key). */

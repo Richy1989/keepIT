@@ -79,6 +79,14 @@ sealed interface SyncProblem {
         override val message = "Unexpected answer from the server"
     }
 
+    /**
+     * One change fails on the server every time, while the server itself answers. Everything queued
+     * behind it waits, so the user can choose to go on without it ([SyncEngine.skipStuck]).
+     */
+    data class StuckChange(val opId: String, val what: String, val code: Int) : SyncProblem {
+        override val message get() = "The server can't save $what (HTTP $code)"
+    }
+
     /** Anything else: not the network and not the server, so most likely a bug. */
     data object Unexpected : SyncProblem {
         override val message = "Sync failed unexpectedly"

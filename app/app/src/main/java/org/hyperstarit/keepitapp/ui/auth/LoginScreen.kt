@@ -49,7 +49,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import org.hyperstarit.keepitapp.data.LoginRefusedException
+import org.hyperstarit.keepitapp.data.ServerAddress
 import org.hyperstarit.keepitapp.data.SessionRepository
+import org.hyperstarit.keepitapp.data.offline.syncProblemOf
 import org.hyperstarit.keepitapp.data.apiErrorMessage
 import org.hyperstarit.keepitapp.ui.settings.AboutContent
 import org.hyperstarit.keepitapp.ui.theme.KeepItColors
@@ -105,12 +107,26 @@ fun LoginScreen(
         recoveryCode = false
     }
 
+    // A server found only without encryption, while the question whether to use it is up.
+    var askUnencrypted by remember { mutableStateOf<String?>(null) }
+
     fun submit() {
         if (busy || serverUrl.isBlank() || email.isBlank() || (!forgotMode && password.isBlank())) return
         if (codeStep && code.isBlank()) return
         busy = true
         error = null
         scope.launch {
+            when (val server = session.findServer(serverUrl)) {
+                // Shown as found, so it is looked for once and the user sees what they connect to.
+                is ServerAddress.Found -> serverUrl = server.url
+                is ServerAddress.OnlyUnencrypted -> askUnencrypted = server.url
+                is ServerAddress.NotFound -> error = syncProblemOf(server.cause, serverUrl.trim()).message + "."
+                ServerAddress.Invalid -> error = "That isn't a server address."
+            }
+            if (error != null || askUnencrypted != null) {
+                busy = false
+                return@launch
+            }
             if (forgotMode) {
                 session.requestPasswordReset(serverUrl, email.trim())
                     .onSuccess { resetRequested = true }
@@ -220,7 +236,7 @@ fun LoginScreen(
                     value = serverUrl,
                     onValueChange = { serverUrl = it },
                     label = { Text("Server URL") },
-                    placeholder = { Text("http://10.0.2.2:5025") },
+                    placeholder = { Text("notes.example.com") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth(),
@@ -335,6 +351,38 @@ fun LoginScreen(
                 }
             }
         }
+    }
+
+    askUnencrypted?.let { url ->
+        AlertDialog(
+            onDismissRequest = { askUnencrypted = null },
+            containerColor = KeepItColors.Surface,
+            title = { Text("Connect without encryption?") },
+            text = {
+                Text(
+                    text = "This server has no secure connection (https). Your password and your notes " +
+                        "can be read by anyone on the network in between. That can be fine at home; " +
+                        "over the internet or on someone else's Wi-Fi it isn't.",
+                    color = KeepItColors.TextMuted,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        askUnencrypted = null
+                        serverUrl = url
+                        submit()
+                    },
+                ) {
+                    Text("Connect anyway", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { askUnencrypted = null }) {
+                    Text("Cancel", color = KeepItColors.TextMuted)
+                }
+            },
+        )
     }
 
     if (confirmDiscard) {
