@@ -1,0 +1,5 @@
+Two people editing the same note's text now both keep their lines, and an open note shows others' changes (needs the updated server).
+
+Changes waiting to sync are no longer lost when a server is down behind a proxy or a file on the phone is damaged, and a change the server can't save can be skipped.
+
+Signing in looks for https first and asks before connecting without encryption.
