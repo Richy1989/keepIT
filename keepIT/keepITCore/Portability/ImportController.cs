@@ -46,10 +46,20 @@ public class ImportController : ControllerBase
     private const string ManifestName = "keepit-export.json";
 
     /// <summary>
-    /// Ceiling on the whole upload. Generous enough for a real account's images, low enough that a
-    /// single request cannot fill an instance's disk.
+    /// Ceiling on the whole upload, generous enough for a real account's images. It doesn't bound
+    /// what the archive unpacks to, which <see cref="MediaQuota"/> does.
     /// </summary>
     private const long MaxArchiveBytes = 256L * 1024 * 1024;
+
+    /// <summary>Ceiling on the notes in one archive.</summary>
+    private const int MaxNotes = 50_000;
+
+    /// <summary>
+    /// Ceiling on the JSON objects in the manifest, counted before any is built. Export writes well
+    /// over a hundred bytes per object, so no real manifest within <see cref="MaxManifestBytes"/>
+    /// comes near it; one made of millions of empty objects would cost gigabytes of memory.
+    /// </summary>
+    private const int MaxManifestObjects = 1_000_000;
 
     /// <summary>
     /// Ceiling on the manifest's <em>uncompressed</em> size, checked before it is read. A few
@@ -68,7 +78,7 @@ public class ImportController : ControllerBase
     /// <summary>Matches the writer's options, so the archive round-trips exactly.</summary>
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
-        Converters = { new JsonStringEnumConverter() },
+        Converters = { new JsonStringEnumConverter(), new NulStrippingStringConverter() },
     };
 
     private readonly AppDbContext _db;
@@ -77,6 +87,7 @@ public class ImportController : ControllerBase
     private readonly IRealtimeNotifier _notifier;
     private readonly MediaOptions _options;
     private readonly NoteOrderService _order;
+    private readonly MediaQuota _quota;
 
     /// <summary>Injects the context, storage, image processor, notifier and media limits.</summary>
     /// <param name="db">The EF Core context.</param>
@@ -85,14 +96,17 @@ public class ImportController : ControllerBase
     /// <param name="notifier">Pushes change signals to the caller's devices.</param>
     /// <param name="options">Media limits, applied to imported images exactly as to uploads.</param>
     /// <param name="order">Places the imported notes in the caller's custom order.</param>
+    /// <param name="quota">How much more the caller may store.</param>
     public ImportController(
         AppDbContext db,
         IMediaStorage storage,
         NoteMediaProcessor processor,
         IRealtimeNotifier notifier,
         IOptions<MediaOptions> options,
-        NoteOrderService order)
+        NoteOrderService order,
+        MediaQuota quota)
     {
+        _quota = quota;
         _order = order;
         _db = db;
         _storage = storage;
@@ -166,8 +180,12 @@ public class ImportController : ControllerBase
         NoteArchiveDto? archive;
         try
         {
-            await using var manifestStream = manifestEntry.Open();
-            archive = await JsonSerializer.DeserializeAsync<NoteArchiveDto>(manifestStream, JsonOptions, ct);
+            using var manifest = await ReadCappedAsync(manifestEntry, MaxManifestBytes, ct);
+            if (manifest is null) return BadRequest("The archive's manifest is implausibly large.");
+            var json = WithoutBom(manifest.GetBuffer().AsMemory(0, (int)manifest.Length));
+            if (CountObjects(json.Span) > MaxManifestObjects)
+                return BadRequest("The archive's manifest is implausibly large.");
+            archive = JsonSerializer.Deserialize<NoteArchiveDto>(json.Span, JsonOptions);
         }
         catch (JsonException)
         {
@@ -175,6 +193,9 @@ public class ImportController : ControllerBase
         }
 
         if (archive is null) return BadRequest($"The archive's {ManifestName} was empty.");
+
+        if (archive.Notes.Count > MaxNotes)
+            return BadRequest($"An archive can hold at most {MaxNotes:N0} notes.");
 
         // Forward compatibility runs one way: an older server cannot know what a newer archive
         // means, and guessing would silently drop whatever was added.
@@ -187,6 +208,7 @@ public class ImportController : ControllerBase
         var result = new ImportResultDto();
         var listIdMap = await ImportListsAsync(archive, ownerId, result, ct);
         var mediaIndex = IndexMedia(zip);
+        var room = new Room { Bytes = await _quota.RemainingAsync(ownerId, ct) };
 
         // Note folders whose bytes are already on disk. If the save fails we take them with us, so
         // an import can never leave files the database knows nothing about.
@@ -217,7 +239,7 @@ public class ImportController : ControllerBase
                 if (source.Media.Count > 0)
                 {
                     writtenFolders.Add(note.Id);
-                    await ImportMediaAsync(source, note, ownerId, mediaIndex, result, ct);
+                    await ImportMediaAsync(source, note, ownerId, mediaIndex, room, result, ct);
                 }
             }
 
@@ -444,7 +466,9 @@ public class ImportController : ControllerBase
     /// <param name="source">The archived note, naming the images it expects.</param>
     /// <param name="note">The new note the images attach to.</param>
     /// <param name="ownerId">The importing user.</param>
-    /// <param name="mediaIndex">Archive entries by (archived note id, archived media id).</param>
+    /// <param name="mediaIndex">Archive entries by (archived note id, archived media id). An entry used is taken out:
+    /// export writes each once, and an archive naming one a thousand times would be stored a thousand times.</param>
+    /// <param name="room">What the user may still store, less what this import has stored.</param>
     /// <param name="result">Counters and warnings to update.</param>
     /// <param name="ct">Cancellation token.</param>
     private async Task ImportMediaAsync(
@@ -452,6 +476,7 @@ public class ImportController : ControllerBase
         Note note,
         Guid ownerId,
         Dictionary<(Guid NoteId, Guid MediaId), ZipArchiveEntry> mediaIndex,
+        Room room,
         ImportResultDto result,
         CancellationToken ct)
     {
@@ -467,31 +492,33 @@ public class ImportController : ControllerBase
                 continue;
             }
 
-            if (!mediaIndex.TryGetValue((source.Id, archived.Id), out var entry))
+            if (!mediaIndex.Remove((source.Id, archived.Id), out var entry))
             {
                 result.AttachmentsSkipped++;
                 result.Warnings.Add($"{label}: an attachment listed in the archive was missing from it.");
                 continue;
             }
 
-            // The declared uncompressed size, checked before anything is decompressed. The larger
+            // Buffered so the bytes can be read twice: once to identify them, once to store them.
+            // A zip entry's stream is forward-only, and identifying MPEG-4 needs to seek. The larger
             // of the two caps, because which one applies is not known until the bytes are read.
             var sizeCap = Math.Max(_options.MaxImageBytes, _options.MaxAudioBytes);
-            if (entry.Length > sizeCap)
+            using var buffered = await ReadCappedAsync(entry, sizeCap, ct);
+            if (buffered is null)
             {
                 result.AttachmentsSkipped++;
                 result.Warnings.Add($"{label}: an attachment was over the {sizeCap / (1024 * 1024)} MB limit.");
                 continue;
             }
 
-            // Buffered so the bytes can be read twice: once to identify them, once to store them.
-            // A zip entry's stream is forward-only, and identifying MPEG-4 needs to seek.
-            using var buffered = new MemoryStream();
-            await using (var bytes = entry.Open())
+            if (buffered.Length > room.Bytes)
             {
-                await bytes.CopyToAsync(buffered, ct);
+                result.AttachmentsSkipped++;
+                if (!room.Reported)
+                    result.Warnings.Add($"{label}: {MediaQuota.FullMessage} Any others that didn't fit were left out too.");
+                room.Reported = true;
+                continue;
             }
-            buffered.Position = 0;
 
             var audio = AudioProbe.Identify(buffered);
             buffered.Position = 0;
@@ -508,6 +535,7 @@ public class ImportController : ControllerBase
             }
 
             note.Media.Add(stored);
+            room.Bytes -= stored.ByteSize;
             order++;
             result.AttachmentsImported++;
         }
@@ -585,6 +613,53 @@ public class ImportController : ControllerBase
             Order = order,
             CreatedAtUtc = ArchivedTime(archived.CreatedAtUtc, DateTime.UtcNow),
         };
+    }
+
+    /// <summary>What an import may still store.</summary>
+    private sealed class Room
+    {
+        public long Bytes { get; set; }
+
+        /// <summary>Whether the result already says it ran out: once is enough.</summary>
+        public bool Reported { get; set; }
+    }
+
+    /// <summary>
+    /// Unpacks an entry into memory, or null when it is larger than <paramref name="max"/>. Counted as
+    /// it is read as well as looked up: the size an archive declares is only what its maker wrote.
+    /// </summary>
+    private static async Task<MemoryStream?> ReadCappedAsync(ZipArchiveEntry entry, long max, CancellationToken ct)
+    {
+        if (entry.Length > max) return null;
+        var buffered = new MemoryStream();
+        await using var bytes = entry.Open();
+        var chunk = new byte[81920];
+        int read;
+        while ((read = await bytes.ReadAsync(chunk, ct)) > 0)
+        {
+            if (buffered.Length + read > max)
+            {
+                await buffered.DisposeAsync();
+                return null;
+            }
+            buffered.Write(chunk, 0, read);
+        }
+        buffered.Position = 0;
+        return buffered;
+    }
+
+    /// <summary>The JSON without the byte-order mark some editors put in front, which the reader refuses.</summary>
+    private static ReadOnlyMemory<byte> WithoutBom(ReadOnlyMemory<byte> json) =>
+        json.Span.StartsWith("\uFEFF"u8) ? json[3..] : json;
+
+    /// <summary>How many objects the manifest holds, stopping once there are too many.</summary>
+    private static int CountObjects(ReadOnlySpan<byte> json)
+    {
+        var reader = new Utf8JsonReader(json);
+        var count = 0;
+        while (count <= MaxManifestObjects && reader.Read())
+            if (reader.TokenType == JsonTokenType.StartObject) count++;
+        return count;
     }
 
     /// <summary>Indexes the archive's attachment entries by the ids in their path.</summary>

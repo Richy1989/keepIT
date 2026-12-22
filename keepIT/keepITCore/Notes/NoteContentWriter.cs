@@ -15,6 +15,9 @@ public enum NoteContentWriteResult
 
     /// <summary>The merged checklist would hold more than <see cref="NoteLimits.ChecklistItems"/> rows.</summary>
     ChecklistTooLong,
+
+    /// <summary>The merged text would be longer than <see cref="NoteLimits.Body"/>.</summary>
+    BodyTooLong,
 }
 
 /// <summary>
@@ -37,6 +40,27 @@ public sealed class NoteContentWriter(AppDbContext db)
     {
         if (dto.Fields is { Count: 0 }) return NoteContentWriteResult.Saved;
 
+        // One save of a note at a time: a merge reads the note and writes it back, and a second save
+        // in between would be written over.
+        var turn = Turns[(id.GetHashCode() & int.MaxValue) % Turns.Length];
+        await turn.WaitAsync();
+        try
+        {
+            return await UpdateInTurnAsync(id, dto);
+        }
+        finally
+        {
+            turn.Release();
+        }
+    }
+
+    /// <summary>Shared by notes whose ids fall together, which costs a moment's wait at worst.</summary>
+    private static readonly SemaphoreSlim[] Turns =
+        Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    /// <summary><see cref="UpdateAsync"/>, once it is this save's turn.</summary>
+    private async Task<NoteContentWriteResult> UpdateInTurnAsync(Guid id, UpdateNoteDto dto)
+    {
         // Two people saving the same checklist at the same moment can each delete a row the other is
         // writing, which EF reports as a concurrency failure. The merge is made to be run again on
         // the note as it then is, so it is, rather than failing the save.
@@ -73,7 +97,15 @@ public sealed class NoteContentWriter(AppDbContext db)
 
         if (Sets(NoteField.Type)) note.Type = dto.Type;
         if (Sets(NoteField.Title)) note.Title = dto.Title;
-        if (Sets(NoteField.Body)) note.Body = dto.Body;
+        if (Sets(NoteField.Body))
+        {
+            var body = dto.BodyBase is null || switchesType
+                ? dto.Body
+                : TextMerge.Merge(dto.BodyBase, dto.Body, note.Body);
+            // Each side was held to the limit, but together they can pass it.
+            if (body is { Length: > NoteLimits.Body }) return NoteContentWriteResult.BodyTooLong;
+            note.Body = body;
+        }
         if (Sets(NoteField.Color)) note.Color = dto.Color;
         if (Sets(NoteField.Background)) note.Background = dto.Background;
         note.UpdatedAtUtc = DateTime.UtcNow;

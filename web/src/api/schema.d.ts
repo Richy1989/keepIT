@@ -2389,6 +2389,7 @@ export interface components {
             type: components["schemas"]["NoteType"];
             title?: null | string;
             body?: null | string;
+            bodyBase?: null | string;
             color?: null | string;
             background?: null | string;
             checklistItems?: null | components["schemas"]["ChecklistItemDto"][];

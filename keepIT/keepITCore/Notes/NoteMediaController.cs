@@ -29,6 +29,7 @@ public class NoteMediaController : ControllerBase
     private readonly IRealtimeNotifier _notifier;
     private readonly MediaOptions _options;
     private readonly NoteMediaReader _reader;
+    private readonly MediaQuota _quota;
 
     /// <summary>Injects the context, storage, processor, access resolver, notifier and limits.</summary>
     /// <param name="db">The EF Core context.</param>
@@ -38,6 +39,7 @@ public class NoteMediaController : ControllerBase
     /// <param name="notifier">Pushes change signals to affected users' devices.</param>
     /// <param name="options">Upload limits.</param>
     /// <param name="reader">Opens the rendition a request asks for (shared with public links).</param>
+    /// <param name="quota">How much more the note's owner may store.</param>
     public NoteMediaController(
         AppDbContext db,
         IMediaStorage storage,
@@ -45,8 +47,10 @@ public class NoteMediaController : ControllerBase
         NoteAccessService access,
         IRealtimeNotifier notifier,
         IOptions<MediaOptions> options,
-        NoteMediaReader reader)
+        NoteMediaReader reader,
+        MediaQuota quota)
     {
+        _quota = quota;
         _reader = reader;
         _db = db;
         _storage = storage;
@@ -203,6 +207,7 @@ public class NoteMediaController : ControllerBase
             return Conflict($"This note already has {_options.MaxAudioPerNote} recordings.");
 
         var ownerId = await _db.Notes.Where(n => n.Id == noteId).Select(n => n.OwnerId).FirstAsync(ct);
+        if (await _quota.RemainingAsync(ownerId, ct) < file.Length) return StorageFull();
 
         var fileName = $"{mediaId:N}{audio.Extension}";
 
@@ -252,6 +257,10 @@ public class NoteMediaController : ControllerBase
         if (existing >= _options.MaxImagesPerNote)
             return Conflict($"This note already has {_options.MaxImagesPerNote} images.");
 
+        var ownerId = await _db.Notes.Where(n => n.Id == noteId).Select(n => n.OwnerId).FirstAsync(ct);
+        // Before decoding, on the upload's size: what is stored is rarely larger.
+        if (await _quota.RemainingAsync(ownerId, ct) < file.Length) return StorageFull();
+
         // The processor buffers the upload itself, once it's this upload's turn to decode.
         await using var upload = file.OpenReadStream();
         var result = await _processor.ProcessAsync(upload, ct);
@@ -269,7 +278,6 @@ public class NoteMediaController : ControllerBase
             });
 
         var image = result.Image;
-        var ownerId = await _db.Notes.Where(n => n.Id == noteId).Select(n => n.OwnerId).FirstAsync(ct);
 
         var fileName = $"{mediaId:N}{image.Extension}";
         var thumbName = $"{mediaId:N}_thumb{image.ThumbnailExtension}";
@@ -364,6 +372,13 @@ public class NoteMediaController : ControllerBase
     }
 
     // ---- helpers ----
+
+    /// <summary>
+    /// The refusal when there is no room. A 413, not a 507: a client retries a server error, and this
+    /// one stays until something is deleted.
+    /// </summary>
+    private ObjectResult StorageFull() =>
+        StatusCode(StatusCodes.Status413PayloadTooLarge, MediaQuota.FullMessage);
 
     /// <summary>Tells the owner and every collaborator that this note's content changed.</summary>
     /// <param name="noteId">The note whose recipients to reach.</param>

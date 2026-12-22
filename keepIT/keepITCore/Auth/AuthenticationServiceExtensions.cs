@@ -99,16 +99,29 @@ public static class AuthenticationServiceExtensions
                     // reading an empty account and failed every write on a foreign key, until it
                     // expired. Refusing it as unauthenticated instead is what makes that device ask
                     // for a refresh, be told no, and sign out. One primary-key lookup per request
-                    // (per connection for the hub), which the database answers from its index.
+                    // (per connection for the hub), which the database answers from its index. The
+                    // same lookup refuses a token from before a password change: the device it is on
+                    // asks for a refresh, and gets one only if its session was kept. A token without
+                    // the mark is from before the server's update and is let live out its minutes.
                     OnTokenValidated = async context =>
                     {
                         var sub = context.Principal?.FindFirst(JwtRegisteredClaimNames.Sub)?.Value;
                         var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
-                        if (!Guid.TryParse(sub, out var userId) ||
-                            !await db.Users.AnyAsync(u => u.Id == userId, context.HttpContext.RequestAborted))
+                        var account = Guid.TryParse(sub, out var userId)
+                            ? await db.Users.Where(u => u.Id == userId)
+                                .Select(u => new { u.PasswordHash })
+                                .FirstOrDefaultAsync(context.HttpContext.RequestAborted)
+                            : null;
+                        if (account is null)
                         {
                             context.Fail("The account this token was issued for no longer exists.");
+                            return;
                         }
+
+                        var mark = context.Principal?.FindFirst(TokenService.PasswordMarkClaim)?.Value;
+                        var tokens = context.HttpContext.RequestServices.GetRequiredService<ITokenService>();
+                        if (mark is not null && mark != tokens.PasswordMark(account.PasswordHash))
+                            context.Fail("The password was changed after this token was issued.");
                     },
                 };
             });

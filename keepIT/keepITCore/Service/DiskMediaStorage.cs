@@ -64,9 +64,9 @@ public class DiskMediaStorage : IMediaStorage
     }
 
     /// <inheritdoc />
-    public IReadOnlyList<(Guid OwnerId, Guid NoteId)> EnumerateNoteFolders()
+    public IReadOnlyList<(Guid OwnerId, Guid NoteId, DateTime ChangedAtUtc)> EnumerateNoteFolders()
     {
-        var results = new List<(Guid, Guid)>();
+        var results = new List<(Guid, Guid, DateTime)>();
         var usersRoot = Path.Combine(FolderManagement.RootPath, "users");
         if (!Directory.Exists(usersRoot)) return results;
 
@@ -78,7 +78,7 @@ public class DiskMediaStorage : IMediaStorage
 
             foreach (var noteDir in Directory.EnumerateDirectories(notesDir))
                 if (Guid.TryParse(Path.GetFileName(noteDir), out var noteId))
-                    results.Add((ownerId, noteId));
+                    results.Add((ownerId, noteId, Directory.GetLastWriteTimeUtc(noteDir)));
         }
 
         return results;

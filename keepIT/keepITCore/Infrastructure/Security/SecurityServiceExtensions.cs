@@ -187,9 +187,24 @@ public static class SecurityServiceExtensions
     private static Guid? SignedInUserId(HttpContext httpContext) =>
         httpContext.User.Identity?.IsAuthenticated == true ? httpContext.User.GetUserId() : null;
 
-    /// <summary>The client's address as the forwarded headers left it (loopback when there is none).</summary>
+    /// <summary>
+    /// The client as the per-IP limits count it: the address the forwarded headers left (loopback
+    /// when there is none), and for IPv6 its /64 network. A home connection is given a /64 at least,
+    /// so counting single addresses gave anyone on one 2^64 budgets.
+    /// </summary>
     private static string ClientIp(HttpContext httpContext) =>
-        (httpContext.Connection.RemoteIpAddress ?? IPAddress.Loopback).ToString();
+        ClientKey(httpContext.Connection.RemoteIpAddress ?? IPAddress.Loopback);
+
+    /// <summary>One address as <see cref="ClientIp"/> counts it.</summary>
+    public static string ClientKey(IPAddress address)
+    {
+        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+        if (address.AddressFamily != AddressFamily.InterNetworkV6 || IPAddress.IsLoopback(address))
+            return address.ToString();
+        var bytes = address.GetAddressBytes();
+        Array.Clear(bytes, 8, 8);
+        return new IPAddress(bytes) + "/64";
+    }
 
     /// <summary>
     /// Writes one warning per refused caller and limit, at most once a minute each, so an operator

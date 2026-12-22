@@ -58,12 +58,12 @@ builder.Services.AddDbContext<AppDbContext>(options =>
         options.UseSqlite(DatabaseSetup.SqliteConnectionString(dataRoot));
     }
 
-    // Loading a note with its checklist and its media is two collection includes, which EF warns
-    // about in favour of split queries. Single queries are deliberate: the data is personal-scale,
-    // and a split query reads each collection in its own round trip, which a concurrent write can
-    // fall between. The warning repeated for every query shape and said nothing an operator could
-    // act on.
-    options.ConfigureWarnings(w => w.Ignore(RelationalEventId.MultipleCollectionIncludeWarning));
+    // Reads that load several of a note's collections split them into a query each (see
+    // ReadSnapshot). A new one that forgets fails in development and the tests, where it is seen;
+    // the warning means nothing to an operator.
+    options.ConfigureWarnings(w => _ = builder.Environment.IsDevelopment()
+        ? w.Throw(RelationalEventId.MultipleCollectionIncludeWarning)
+        : w.Ignore(RelationalEventId.MultipleCollectionIncludeWarning));
 });
 
 // Keep Data Protection keys inside the common data folder too (cookie/token protection).
@@ -123,7 +123,11 @@ builder.Services
          };
      })
     // Serialize enums (e.g. NoteType) as strings so the generated TS client gets a union of names.
-    .AddJsonOptions(o => o.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+    .AddJsonOptions(o =>
+    {
+        o.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
+        o.JsonSerializerOptions.Converters.Add(new NulStrippingStringConverter());
+    });
 builder.Services.AddOpenApi(options =>
 {
     options.AddDocumentTransformer<BearerSecuritySchemeTransformer>();
@@ -142,6 +146,8 @@ builder.Services.AddScoped<ImageService>();
 builder.Services.AddSingleton<IMediaStorage, DiskMediaStorage>();
 // Validates uploads, strips EXIF (phone photos carry GPS) and builds the grid thumbnail.
 builder.Services.AddScoped<NoteMediaProcessor>();
+// How much more a user may store.
+builder.Services.AddScoped<MediaQuota>();
 
 //Add the SignalR Service
 builder.Services.AddSignalR();
@@ -153,6 +159,8 @@ builder.Services.AddSingleton<IRealtimeNotifier, RealtimeNotifier>();
 builder.Services.AddHostedService<keepITCore.Notes.ReminderDispatcherService>();
 // Daily safety net: removes media folders whose note is gone (bytes are written before the row).
 builder.Services.AddHostedService<keepITCore.Notes.MediaOrphanSweepService>();
+// Once per start: takes the metadata out of profile pictures stored before uploads were cleaned.
+builder.Services.AddHostedService<keepITCore.Settings.ProfileImageCleanupService>();
 
 var app = builder.Build();
 

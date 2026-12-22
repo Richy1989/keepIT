@@ -91,7 +91,10 @@ public class NotesController : ControllerBase
         if (listIds is { Length: > 0 })
             query = query.Where(us => us.Note.NoteLists.Any(nl => nl.UserId == callerId && listIds.Contains(nl.ListId)));
 
+        // One query per collection, all seeing the same moment (see ReadSnapshot).
+        await using var snapshot = await _db.BeginReadSnapshotAsync();
         var states = await query
+            .AsSplitQuery()
             .Include(us => us.Note).ThenInclude(n => n.ChecklistItems)
             .Include(us => us.Note).ThenInclude(n => n.NoteLists.Where(nl => nl.UserId == callerId))
             .Include(us => us.Note).ThenInclude(n => n.NoteShares).ThenInclude(s => s.Grantee)
@@ -251,6 +254,10 @@ public class NotesController : ControllerBase
             case NoteContentWriteResult.ChecklistTooLong:
                 ModelState.AddModelError(nameof(UpdateNoteDto.ChecklistItems),
                     $"A checklist holds at most {NoteLimits.ChecklistItems} items.");
+                return ValidationProblem(ModelState);
+            case NoteContentWriteResult.BodyTooLong:
+                ModelState.AddModelError(nameof(UpdateNoteDto.Body),
+                    $"With what someone else wrote meanwhile, the note is longer than {NoteLimits.Body:N0} characters.");
                 return ValidationProblem(ModelState);
         }
 
@@ -536,7 +543,9 @@ public class NotesController : ControllerBase
     /// <returns>The note DTO, or null if it doesn't exist or the caller neither owns nor has a share on it.</returns>
     private async Task<NoteDto?> LoadDtoAsync(Guid id, Guid callerId)
     {
+        await using var snapshot = await _db.BeginReadSnapshotAsync();
         var note = await _db.Notes.AsNoTracking()
+            .AsSplitQuery()
             .Where(n => n.Id == id)
             .Include(n => n.ChecklistItems)
             .Include(n => n.NoteLists.Where(nl => nl.UserId == callerId))

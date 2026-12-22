@@ -29,6 +29,9 @@ public static class EmailServiceExtensions
             services.AddScoped<IEmailSender, LogOnlyEmailSender>();
         }
 
+        services.AddSingleton<BackgroundEmail>();
+        services.AddHostedService(sp => sp.GetRequiredService<BackgroundEmail>());
+
         return services;
     }
 }

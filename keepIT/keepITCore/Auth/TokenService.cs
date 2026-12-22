@@ -16,12 +16,22 @@ public interface ITokenService
     /// <summary>Generates a new opaque refresh token (the raw value) plus its storage hash.</summary>
     (string rawToken, string tokenHash, DateTime expiresAtUtc) CreateRefreshToken();
 
+    /// <summary>
+    /// What an access token carries to say which password it was issued under. It changes with the
+    /// password, so a token from before a change or reset is refused at once instead of living out
+    /// its 15 minutes. Keyed, so the token gives nothing away about the stored hash.
+    /// </summary>
+    string PasswordMark(string? passwordHash);
+
     /// <summary>Hashes a raw refresh token the same way it's stored, for lookup/comparison.</summary>
     string HashRefreshToken(string rawToken);
 }
 
 public class TokenService : ITokenService
 {
+    /// <summary>The claim holding <see cref="PasswordMark"/>.</summary>
+    public const string PasswordMarkClaim = "pwm";
+
     private readonly JwtOptions _options;
     private readonly SymmetricSecurityKey _signingKey;
 
@@ -43,6 +53,7 @@ public class TokenService : ITokenService
             new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
             new(JwtRegisteredClaimNames.Email, user.Email ?? string.Empty),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
+            new(PasswordMarkClaim, PasswordMark(user.PasswordHash)),
         };
         if (!string.IsNullOrEmpty(user.DisplayName))
             claims.Add(new Claim("name", user.DisplayName));
@@ -68,6 +79,11 @@ public class TokenService : ITokenService
         var expires = DateTime.UtcNow.AddDays(_options.RefreshTokenDays);
         return (rawToken, HashRefreshToken(rawToken), expires);
     }
+
+    /// <inheritdoc />
+    public string PasswordMark(string? passwordHash) =>
+        Base64UrlEncode(HMACSHA256.HashData(
+            _signingKey.Key, Encoding.UTF8.GetBytes("password-mark:" + passwordHash))[..12]);
 
     /// <inheritdoc />
     public string HashRefreshToken(string rawToken)

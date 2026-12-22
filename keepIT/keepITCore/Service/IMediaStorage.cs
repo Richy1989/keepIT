@@ -35,6 +35,6 @@ public interface IMediaStorage
     void DeleteNote(Guid ownerId, Guid noteId);
 
     /// <summary>Every (owner, note) folder pair currently on disk — the orphan sweep's input.</summary>
-    /// <returns>The pairs found under the data root.</returns>
-    IReadOnlyList<(Guid OwnerId, Guid NoteId)> EnumerateNoteFolders();
+    /// <returns>The pairs found under the data root, and when something was last added to each.</returns>
+    IReadOnlyList<(Guid OwnerId, Guid NoteId, DateTime ChangedAtUtc)> EnumerateNoteFolders();
 }

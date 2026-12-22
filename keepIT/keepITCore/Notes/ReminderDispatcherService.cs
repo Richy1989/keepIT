@@ -64,7 +64,7 @@ public sealed class ReminderDispatcherService : BackgroundService
 
     /// <summary>Scans for due reminders and fires them, isolating failures per reminder.</summary>
     /// <param name="ct">Host shutdown token.</param>
-    private async Task DispatchDueRemindersAsync(CancellationToken ct)
+    public async Task DispatchDueRemindersAsync(CancellationToken ct)
     {
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -85,9 +85,10 @@ public sealed class ReminderDispatcherService : BackgroundService
         var affectedUsers = new HashSet<Guid>();
         foreach (var reminder in due)
         {
+            ReminderNotification? notification = null;
             try
             {
-                db.Notifications.Add(new ReminderNotification
+                notification = new ReminderNotification
                 {
                     Id = Guid.NewGuid(),
                     OwnerId = reminder.UserId,
@@ -98,7 +99,8 @@ public sealed class ReminderDispatcherService : BackgroundService
                     CreatedAtUtc = now,
                     ReminderNoteId = reminder.NoteId,
                     ReminderNoteTitle = reminder.Note.Title,
-                });
+                };
+                db.Notifications.Add(notification);
 
                 MoveOn(reminder, now);
 
@@ -114,7 +116,10 @@ public sealed class ReminderDispatcherService : BackgroundService
             {
                 _logger.LogWarning(ex, "Failed to fire reminder for note {NoteId}, user {UserId}",
                     reminder.NoteId, reminder.UserId);
-                db.ChangeTracker.Clear();
+                // Forget this one only: it is tried again next tick. Clearing the whole tracker forgot
+                // the reminders after it too, so they notified without being marked, and did so again.
+                if (notification is not null) db.Entry(notification).State = EntityState.Detached;
+                db.Entry(reminder).State = EntityState.Detached;
             }
         }
 

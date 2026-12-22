@@ -142,6 +142,10 @@ public class PublicNotesController : ControllerBase
                 ModelState.AddModelError(nameof(UpdateNoteDto.ChecklistItems),
                     $"A checklist holds at most {NoteLimits.ChecklistItems} items.");
                 return ValidationProblem(ModelState);
+            case NoteContentWriteResult.BodyTooLong:
+                ModelState.AddModelError(nameof(UpdateNoteDto.Body),
+                    $"With what someone else wrote meanwhile, the note is longer than {NoteLimits.Body:N0} characters.");
+                return ValidationProblem(ModelState);
         }
 
         if (dto.Fields.Count > 0)
@@ -164,7 +168,9 @@ public class PublicNotesController : ControllerBase
     /// <summary>The note behind <paramref name="link"/> as a visitor sees it, with a fresh ticket.</summary>
     private async Task<PublicNoteDto?> LoadAsync(NotePublicLink link)
     {
+        await using var snapshot = await _db.BeginReadSnapshotAsync();
         var note = await _db.Notes.AsNoTracking()
+            .AsSplitQuery()
             .Where(n => n.Id == link.NoteId)
             .Include(n => n.ChecklistItems)
             .Include(n => n.Media)

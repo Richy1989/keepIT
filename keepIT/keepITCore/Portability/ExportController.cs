@@ -139,7 +139,10 @@ public class ExportController : ControllerBase
             })
             .ToListAsync(ct);
 
+        // One query per collection, all seeing the same moment (see ReadSnapshot).
+        await using var snapshot = await _db.BeginReadSnapshotAsync(ct);
         var notes = await OwnedNotesQuery(ownerId)
+            .AsSplitQuery()
             .Include(n => n.ChecklistItems)
             .Include(n => n.NoteLists.Where(nl => nl.UserId == ownerId))
             .Include(n => n.NoteShares)

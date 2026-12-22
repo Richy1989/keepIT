@@ -33,4 +33,17 @@ public class MediaOptions
     /// fits in <see cref="MaxImageBytes"/>; a server with little memory can go lower.
     /// </summary>
     public long MaxImagePixels { get; set; } = 100_000_000;
+
+    /// <summary>
+    /// How many bytes of attachments one user's own notes may hold; 0 for no limit. Notes shared
+    /// with them count for their owner. Someone already over it keeps everything and can add nothing.
+    /// </summary>
+    public long MaxBytesPerUser { get; set; } = 5L * 1024 * 1024 * 1024;
+
+    /// <summary>
+    /// Free space to leave on the data folder's volume; attachments are refused below it, 0 to never.
+    /// A full disk stops the database too, and a limit per user can't prevent one where anyone can
+    /// sign up.
+    /// </summary>
+    public long MinFreeDiskBytes { get; set; } = 512L * 1024 * 1024;
 }

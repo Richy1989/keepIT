@@ -49,7 +49,9 @@ public sealed record MediaProcessResult(ProcessedImage? Image, MediaRejection Re
 /// Turns an uploaded file into the two blobs we store. Originals are re-encoded rather than kept
 /// verbatim, because that is the only way to strip metadata: phone photos carry GPS, and a shared
 /// note would otherwise hand a collaborator the coordinates of the photographer's home. The
-/// accepted trade-off is that pixel-exact originals are not preserved.
+/// accepted trade-off is that pixel-exact originals are not preserved. A JPEG has no transparency
+/// either, so transparent areas are put on white, as paper would show them; left to the encoder they
+/// turned black, and a black logo on a transparent background with them.
 /// <para>
 /// Decoding is the expensive step, and its cost follows the pixel count, not the upload's size, so
 /// it is bounded three ways: the declared size is checked from the header first
@@ -111,6 +113,7 @@ public class NoteMediaProcessor
                 Mode = ResizeMode.Max,
                 Size = new Size(PreviewEdge, PreviewEdge),
             }));
+        image.Mutate(x => x.BackgroundColor(Color.White)); // a GIF can be transparent
 
         var preview = new MemoryStream();
         await image.SaveAsJpegAsync(preview, new JpegEncoder { Quality = JpegQuality }, ct);
@@ -192,6 +195,7 @@ public class NoteMediaProcessor
                         Mode = ResizeMode.Max,
                         Size = new Size(MaxOriginalEdge, MaxOriginalEdge),
                     }));
+                image.Mutate(x => x.BackgroundColor(Color.White));
 
                 await image.SaveAsJpegAsync(original, new JpegEncoder { Quality = JpegQuality }, ct);
                 extension = ".jpg";
@@ -203,7 +207,7 @@ public class NoteMediaProcessor
             {
                 Mode = ResizeMode.Max,
                 Size = new Size(ThumbnailEdge, ThumbnailEdge),
-            }));
+            }).BackgroundColor(Color.White));
 
             var thumbnail = new MemoryStream();
             await thumb.SaveAsJpegAsync(thumbnail, new JpegEncoder { Quality = JpegQuality }, ct);
@@ -213,7 +217,7 @@ public class NoteMediaProcessor
                 new ProcessedImage(original, extension, image.Width, image.Height, thumbnail, ".jpg"),
                 MediaRejection.None);
         }
-        catch (Exception ex) when (ex is ImageFormatException or NotSupportedException)
+        catch (Exception ex) when (ImageService.IsUnreadable(ex))
         {
             return new MediaProcessResult(null, MediaRejection.Corrupt);
         }

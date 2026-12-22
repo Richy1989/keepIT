@@ -201,6 +201,7 @@ public sealed class TwoFactorTests
 
         using var anonymous = api.CreateClient();
         (await anonymous.PostAsJsonAsync("/api/auth/forgot-password", new { email })).EnsureSuccessStatusCode();
+        await api.Services.GetRequiredService<keepITCore.Infrastructure.Email.BackgroundEmail>().IdleAsync();
         var link = new Uri(mail.Sent.Single().Body.Split('\n').Single(l => l.StartsWith("https://")));
         var query = System.Web.HttpUtility.ParseQueryString(link.Query);
         (await anonymous.PostAsJsonAsync("/api/auth/reset-password",

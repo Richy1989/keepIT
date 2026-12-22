@@ -15,6 +15,13 @@ public class MediaOrphanSweepService : BackgroundService
     private static readonly TimeSpan Interval = TimeSpan.FromHours(24);
     private static readonly TimeSpan StartupDelay = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// How long a folder must have been left alone before it counts as orphaned. An import writes
+    /// every image first and its notes at the end, so while it runs its folders look just like
+    /// orphans; deleting them left the imported notes without their images.
+    /// </summary>
+    public static readonly TimeSpan MinAge = TimeSpan.FromHours(24);
+
     private readonly IServiceScopeFactory _scopes;
     private readonly IMediaStorage _storage;
     private readonly ILogger<MediaOrphanSweepService> _log;
@@ -55,11 +62,12 @@ public class MediaOrphanSweepService : BackgroundService
         }
     }
 
-    /// <summary>Deletes every note media folder whose note no longer exists.</summary>
+    /// <summary>Deletes every settled note media folder whose note doesn't exist (see <see cref="MinAge"/>).</summary>
     /// <param name="ct">Cancellation token.</param>
-    private async Task SweepAsync(CancellationToken ct)
+    public async Task SweepAsync(CancellationToken ct)
     {
-        var folders = _storage.EnumerateNoteFolders();
+        var settledBefore = DateTime.UtcNow - MinAge;
+        var folders = _storage.EnumerateNoteFolders().Where(f => f.ChangedAtUtc < settledBefore).ToList();
         if (folders.Count == 0) return;
 
         using var scope = _scopes.CreateScope();
@@ -74,7 +82,7 @@ public class MediaOrphanSweepService : BackgroundService
         var liveSet = live.ToHashSet();
         var removed = 0;
 
-        foreach (var (ownerId, noteId) in folders)
+        foreach (var (ownerId, noteId, _) in folders)
         {
             if (liveSet.Contains(noteId)) continue;
             _storage.DeleteNote(ownerId, noteId);

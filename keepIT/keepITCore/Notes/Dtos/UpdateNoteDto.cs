@@ -18,6 +18,17 @@ public class UpdateNoteDto
     [MaxLength(NoteLimits.Body)]
     public string? Body { get; set; }
 
+    /// <summary>
+    /// The text this edit started from, as the client had it (empty for a note that had none). When
+    /// given, the update doesn't replace the text with <see cref="Body"/>: only the lines that differ
+    /// between the two are applied to the text as it is now, so what someone else wrote meanwhile
+    /// stays, and where both changed the same lines both versions do (see <c>TextMerge</c>). Null
+    /// replaces the text whole, as an update always did. Ignored unless the update sets the body, and
+    /// when it switches the note between text and checklist.
+    /// </summary>
+    [MaxLength(NoteLimits.Body)]
+    public string? BodyBase { get; set; }
+
     [MaxLength(NoteLimits.Color)]
     public string? Color { get; set; }
 

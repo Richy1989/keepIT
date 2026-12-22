@@ -37,7 +37,10 @@ public sealed class PasswordResetLinkTests
         };
         request.Headers.Add("Origin", origin);
         request.Headers.Host = new Uri(origin).Authority;
-        return await client.SendAsync(request);
+        var response = await client.SendAsync(request);
+        // The mail goes out after the answer.
+        await api.Services.GetRequiredService<BackgroundEmail>().IdleAsync();
+        return response;
     }
 
     private static string LinkIn(CapturingEmailSender.Message message) =>

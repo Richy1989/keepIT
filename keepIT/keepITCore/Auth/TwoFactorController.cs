@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace keepITCore.Auth;
 
@@ -26,13 +28,28 @@ public class TwoFactorController : ControllerBase
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly TwoFactorService _twoFactor;
     private readonly IRealtimeNotifier _notifier;
+    private readonly AppDbContext _db;
+    private readonly ITokenService _tokens;
+    private readonly RefreshCookieOptions _cookie;
 
-    /// <summary>Injects Identity's user manager, the two-factor service and realtime.</summary>
+    /// <summary>Injects Identity's user manager, the two-factor service, realtime and the sessions.</summary>
     /// <param name="userManager">Finds the caller and checks their password.</param>
     /// <param name="twoFactor">Keys, codes and recovery codes.</param>
     /// <param name="notifier">Tells the user's other devices that their account changed.</param>
-    public TwoFactorController(UserManager<ApplicationUser> userManager, TwoFactorService twoFactor, IRealtimeNotifier notifier)
+    /// <param name="db">Holds the sessions that end when two-factor goes on.</param>
+    /// <param name="tokens">Recognises the caller's own session by its cookie.</param>
+    /// <param name="cookie">The refresh cookie's name.</param>
+    public TwoFactorController(
+        UserManager<ApplicationUser> userManager,
+        TwoFactorService twoFactor,
+        IRealtimeNotifier notifier,
+        AppDbContext db,
+        ITokenService tokens,
+        IOptions<RefreshCookieOptions> cookie)
     {
+        _db = db;
+        _tokens = tokens;
+        _cookie = cookie.Value;
         _userManager = userManager;
         _twoFactor = twoFactor;
         _notifier = notifier;
@@ -70,15 +87,17 @@ public class TwoFactorController : ControllerBase
         if (user.TwoFactorEnabled)
             return Conflict(new { error = "Two-factor authentication is already on. Turn it off first to use another app." });
 
-        if (!await _userManager.CheckPasswordAsync(user, dto.Password))
-            return WrongPassword(nameof(dto.Password));
+        if (await RefusePasswordAsync(user, dto.Password, nameof(dto.Password)) is { } refused)
+            return refused;
+        await _userManager.ResetAccessFailedCountAsync(user);
 
         return Ok(await _twoFactor.BeginSetupAsync(user));
     }
 
     /// <summary>
     /// Turns two-factor authentication on, with a code from the app just set up, and returns the
-    /// first recovery codes. From here on, signing in asks for a code.
+    /// first recovery codes. From here on, signing in asks for a code, and the account's other devices
+    /// are signed out.
     /// </summary>
     /// <param name="dto">The code the app shows.</param>
     /// <returns>200 with the recovery codes, 400 if the code is wrong or no setup was started, 409
@@ -104,6 +123,7 @@ public class TwoFactorController : ControllerBase
             return ValidationProblem(ModelState);
         }
 
+        await EndOtherSessionsAsync(user);
         await _notifier.NotifyAsync(user.Id, RealtimeResources.Account);
         return Ok(new TwoFactorRecoveryCodesDto { Codes = codes });
     }
@@ -170,25 +190,47 @@ public class TwoFactorController : ControllerBase
     /// <summary>
     /// Checks the password, then the code. Null when both are right; otherwise the 400 to answer,
     /// naming the one that is wrong. The password goes first, so a wrong one never uses up a
-    /// recovery code.
+    /// recovery code. Either counts towards the account's lockout, as at sign-in.
     /// </summary>
     private async Task<ActionResult?> ConfirmBothFactorsAsync(ApplicationUser user, TwoFactorConfirmRequestDto dto)
     {
-        if (!await _userManager.CheckPasswordAsync(user, dto.Password))
-            return WrongPassword(nameof(dto.Password));
+        if (await RefusePasswordAsync(user, dto.Password, nameof(dto.Password)) is { } refused)
+            return refused;
 
         if (!await _twoFactor.VerifySecondFactorAsync(user, dto.Code))
         {
+            await _userManager.AccessFailedAsync(user);
             ModelState.AddModelError(nameof(dto.Code), "That code didn't work. Enter the one your app shows now, or a recovery code.");
             return ValidationProblem(ModelState);
         }
 
+        await _userManager.ResetAccessFailedCountAsync(user);
         return null;
     }
 
-    private ActionResult WrongPassword(string field)
+    /// <summary>Checks the password, counting a wrong one. Null when it is right, else the 400 to answer.</summary>
+    private async Task<ActionResult?> RefusePasswordAsync(ApplicationUser user, string password, string field)
     {
-        ModelState.AddModelError(field, "That password isn't right.");
+        var check = await _userManager.CheckPasswordCountedAsync(user, password);
+        if (check == PasswordCheckResult.Right) return null;
+        ModelState.AddModelError(field,
+            check == PasswordCheckResult.LockedOut ? PasswordCheck.LockedOutMessage : "That password isn't right.");
         return ValidationProblem(ModelState);
+    }
+
+    /// <summary>
+    /// Signs out the account's other devices when two-factor goes on. They signed in with the
+    /// password alone, and someone turning it on because the password got out would otherwise leave
+    /// whoever has it signed in. The device asking keeps its session, known by its refresh cookie.
+    /// </summary>
+    private async Task EndOtherSessionsAsync(ApplicationUser user)
+    {
+        var own = Request.Cookies.TryGetValue(_cookie.Name, out var raw) && !string.IsNullOrEmpty(raw)
+            ? _tokens.HashRefreshToken(raw)
+            : null;
+        var now = DateTime.UtcNow;
+        await _db.RefreshTokens
+            .Where(rt => rt.UserId == user.Id && rt.RevokedAtUtc == null && rt.TokenHash != own)
+            .ExecuteUpdateAsync(s => s.SetProperty(rt => rt.RevokedAtUtc, now));
     }
 }

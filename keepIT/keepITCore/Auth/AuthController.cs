@@ -151,6 +151,19 @@ public class AuthController : ControllerBase
         if (applicationUser is null)
             return Unauthorized();
 
+        // Checked here first, so that a wrong one counts towards the lockout.
+        switch (await _userManager.CheckPasswordCountedAsync(applicationUser, dto.CurrentPassword))
+        {
+            case PasswordCheckResult.LockedOut:
+                ModelState.AddModelError(nameof(dto.CurrentPassword), PasswordCheck.LockedOutMessage);
+                return ValidationProblem(ModelState);
+            case PasswordCheckResult.Wrong:
+                var mismatch = _userManager.ErrorDescriber.PasswordMismatch();
+                ModelState.AddModelError(mismatch.Code, mismatch.Description);
+                return ValidationProblem(ModelState);
+        }
+        await _userManager.ResetAccessFailedCountAsync(applicationUser);
+
         var result = await _userManager.ChangePasswordAsync(applicationUser, dto.CurrentPassword, dto.NewPassword);
         if (!result.Succeeded)
         {
@@ -183,7 +196,7 @@ public class AuthController : ControllerBase
     [HttpPost("forgot-password")]
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitPolicies.Auth)]
-    public async Task<IActionResult> ForgotPassword(ForgotPasswordRequestDto dto)
+    public async Task<IActionResult> ForgotPassword(ForgotPasswordRequestDto dto, [FromServices] BackgroundEmail background)
     {
         var user = await _userManager.FindByEmailAsync(dto.Email);
         if (user is not null)
@@ -206,22 +219,15 @@ public class AuthController : ControllerBase
             var link = $"{baseUrl}/reset-password" +
                        $"?email={Uri.EscapeDataString(user.Email!)}&token={Uri.EscapeDataString(token)}";
 
-            try
-            {
-                await _emailSender.SendAsync(
-                    user.Email!,
-                    "Reset your keepIT password",
-                    "Someone (hopefully you) requested a password reset for your keepIT account.\n\n" +
-                    $"Open this link to choose a new password:\n{link}\n\n" +
-                    "The link is valid for 2 hours and can be used once. If you didn't request " +
-                    "this, you can safely ignore this email — your password is unchanged.");
-            }
-            catch (Exception ex)
-            {
-                // Swallow delivery failures: a 500 only for existing accounts would leak which
-                // emails are registered. The operator sees the problem here in the log.
-                _logger.LogError(ex, "Failed to deliver password-reset email");
-            }
+            // Sent once this is answered: waiting for the mail server took long enough to tell a
+            // registered email from an unknown one. A failure is in the log for the operator.
+            background.Send(
+                user.Email!,
+                "Reset your keepIT password",
+                "Someone (hopefully you) requested a password reset for your keepIT account.\n\n" +
+                $"Open this link to choose a new password:\n{link}\n\n" +
+                "The link is valid for 2 hours and can be used once. If you didn't request " +
+                "this, you can safely ignore this email — your password is unchanged.");
         }
 
         return NoContent();
@@ -297,11 +303,12 @@ public class AuthController : ControllerBase
     public async Task<ActionResult<AuthResponseDto>> Login(LoginRequestDto dto, [FromServices] TwoFactorService twoFactor)
     {
         var user = await _userManager.FindByEmailAsync(dto.Email);
-        if (user is null)
+        if (user is null || await _userManager.IsLockedOutAsync(user))
+        {
+            // As long as a real check takes, or the time would say what the answer doesn't.
+            _userManager.SpendPasswordCheck(dto.Password);
             return Unauthorized(new LoginFailureDto { Error = "Invalid email or password." });
-
-        if (await _userManager.IsLockedOutAsync(user))
-            return Unauthorized(new LoginFailureDto { Error = "Invalid email or password." });
+        }
 
         if (!await _userManager.CheckPasswordAsync(user, dto.Password))
         {
@@ -543,9 +550,11 @@ public class AuthController : ControllerBase
         if (user is null)
             return Unauthorized();
 
-        if (!await _userManager.CheckPasswordAsync(user, dto.Password))
+        var check = await _userManager.CheckPasswordCountedAsync(user, dto.Password);
+        if (check != PasswordCheckResult.Right)
         {
-            ModelState.AddModelError(nameof(dto.Password), "That password isn't right.");
+            ModelState.AddModelError(nameof(dto.Password),
+                check == PasswordCheckResult.LockedOut ? PasswordCheck.LockedOutMessage : "That password isn't right.");
             return ValidationProblem(ModelState);
         }
 
