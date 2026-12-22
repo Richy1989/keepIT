@@ -3,6 +3,13 @@
 What changed in each keepIT release, for people running the server and for users of the Android
 app. Earlier versions are on the [releases page](https://github.com/Richy1989/keepIT/releases).
 
+## 1.12.1
+
+### 📦 Deployment & Docs
+
+- Library updates: Scalar 3.6.0 on the server; TanStack Query, React Router and the Inter font on the
+  web; AndroidX Core 1.20.0 in the Android app. Nothing changes in how keepIT looks or works.
+
 ## 1.12.0
 
 ### ✨ New Features
