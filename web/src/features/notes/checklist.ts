@@ -1,4 +1,5 @@
 import type { ChecklistItemDto, NoteType } from '../../api/types';
+import { newUuid } from '../../lib/uuid';
 
 /** A checklist row paired with its index in the stored (unsorted) array, so edits address the right item. */
 export type ChecklistRow = { item: ChecklistItemDto; index: number };
@@ -353,6 +354,15 @@ export function rowsToSave(items: ChecklistItemDto[]): ChecklistItemDto[] {
   let end = rows.length;
   while (end > 0 && rows[end - 1].text === '') end--;
   return rows.slice(0, end).map((item, order) => ({ ...item, order }));
+}
+
+/**
+ * Gives each new row (the editor makes them with no id) an id of its own. The server keeps an id it
+ * is sent when no other row has it, so the saved row comes back as the same row, instead of
+ * looking like a different one and being saved again.
+ */
+export function withItemIds(items: ChecklistItemDto[]): ChecklistItemDto[] {
+  return items.some((i) => !i.id) ? items.map((i) => (i.id ? i : { ...i, id: newUuid() })) : items;
 }
 
 /**

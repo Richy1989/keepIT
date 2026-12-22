@@ -10,7 +10,8 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
  *    `blob:` URL, and a policy that forgets `blob:` leaves an empty box that no API test notices;
  *  - the session living where it should: the access token in memory, so a new tab has only the
  *    httpOnly refresh cookie to sign in with;
- *  - the realtime hub as a WebSocket through the proxy, which needs nginx to pass the upgrade.
+ *  - the realtime hub as a WebSocket through the proxy, which needs nginx to pass the upgrade;
+ *  - what happens to typed text when a save fails, through the editor, the notice and the retry.
  *
  * One test, in the order a new user meets the app. Everything is found the way a person finds it
  * (labels, button names, placeholders), so a renamed class changes nothing here and a button that
@@ -85,6 +86,23 @@ test('sign up, add a note with a photo, see it on a second tab, sign in again', 
     await page.getByRole('button', { name: 'Save' }).click();
     await expect(noteCard(second, liveNote)).toBeVisible();
     await second.close();
+  });
+
+  await test.step('text typed while the server is away is kept, and saved when it is back', async () => {
+    await noteCard(page, liveNote).click();
+    const editor = page.getByRole('dialog', { name: liveNote });
+    const text = editor.getByPlaceholder('Take a note…');
+    await page.route('**/api/notes/*', (route) => route.abort());
+    await text.fill('Typed while the server was away.');
+    await expect(editor.getByRole('alert')).toContainText('Your changes aren’t saved yet');
+    await editor.getByRole('button', { name: 'Close' }).click();
+
+    const notice = page.getByRole('alert').filter({ hasText: liveNote });
+    await expect(notice).toContainText('isn’t saved');
+    await page.unroute('**/api/notes/*');
+    await notice.getByRole('button', { name: 'Try again' }).click();
+    await expect(notice).toBeHidden();
+    await expect(noteCard(page, liveNote)).toContainText('Typed while the server was away.');
   });
 
   await test.step('sign out and in again', async () => {

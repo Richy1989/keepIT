@@ -5,6 +5,8 @@ import {
   type QueryClient,
 } from '@tanstack/react-query';
 import { api } from '../../api/client';
+import { saveErrorFor } from '../../lib/apiError';
+import { newUuid } from '../../lib/uuid';
 import { LISTS_KEY } from '../lists/queries';
 import { SETTINGS_KEY, useUpdateSettings, useUserSettings } from '../settings/queries';
 import { mergeChecklist } from './checklistMerge';
@@ -123,28 +125,31 @@ export function useNotes(filter: NotesFilter) {
 }
 
 /**
- * A throwaway client-side id for the optimistic note. `crypto.randomUUID()` only exists in secure
- * contexts (https or localhost), so over plain-http LAN (e.g. a self-hosted box on its IP) it's
- * undefined and would throw in onMutate — before the POST is ever sent. This falls back to a
- * non-crypto id, which is fine for a temporary placeholder that the server's real id replaces.
+ * The notes being created, by id. They are on screen and can be opened already, so an edit of one
+ * waits here for the note to exist.
  */
-function makeTempId(): string {
-  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
+const creating = new Map<string, Promise<unknown>>();
 
 /** Creates a note, shown optimistically in the active view until the server confirms. */
 export function useCreateNote() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (input: CreateNoteDto) => {
-      const { data, error } = await api.POST('/api/notes', { body: input });
-      if (error || !data) throw new Error('Failed to create note.');
-      return data;
+      const request = api.POST('/api/notes', { body: input });
+      if (input.id) creating.set(input.id, request.catch(() => undefined));
+      try {
+        const { data, error, response } = await request;
+        if (error || !data) throw saveErrorFor(response, error);
+        return data;
+      } finally {
+        if (input.id) creating.delete(input.id);
+      }
     },
     onMutate: async (input) => {
       await qc.cancelQueries({ queryKey: [NOTES_KEY] });
       const snapshot = snapshotNotes(qc);
-      const tempId = `temp-${makeTempId()}`;
+      // The server keeps the id it is sent, so the card is the note's own from the start.
+      const tempId = input.id ?? newUuid();
       const now = new Date().toISOString();
       const optimistic: NoteDto = {
         id: tempId,
@@ -190,16 +195,22 @@ export function useCreateNote() {
   });
 }
 
+/** Browsers refuse a request that outlives its page above 64 KB; this leaves room for UTF-8. */
+const MAX_KEEPALIVE_CHARS = 20_000;
+
 /** Replaces a note's editable content (title/body/color/type/checklist), updated optimistically. */
 export function useUpdateNote() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ id, body }: { id: string; body: UpdateNoteDto }) => {
-      const { data, error } = await api.PUT('/api/notes/{id}', {
+      await creating.get(id);
+      const { data, error, response } = await api.PUT('/api/notes/{id}', {
         params: { path: { id } },
         body,
+        // Sent as the page goes away, it still arrives.
+        keepalive: JSON.stringify(body).length < MAX_KEEPALIVE_CHARS,
       });
-      if (error || !data) throw new Error('Failed to save note.');
+      if (error || !data) throw saveErrorFor(response, error);
       return data;
     },
     onMutate: async ({ id, body }) => {
@@ -237,6 +248,8 @@ export function useUpdateNote() {
       return { snapshot };
     },
     onError: (_e, _v, ctx) => ctx && restoreNotes(qc, ctx.snapshot),
+    // The text as the server merged it with anyone else's.
+    onSuccess: (saved) => reconcileNote(qc, saved.id, saved),
     onSettled: () => invalidateAfter(qc),
   });
 }
@@ -395,11 +408,11 @@ export function useSetNoteLists() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ id, listIds }: { id: string; listIds: string[] }) => {
-      const { data, error } = await api.PUT('/api/notes/{id}/lists', {
+      const { data, error, response } = await api.PUT('/api/notes/{id}/lists', {
         params: { path: { id } },
         body: { listIds },
       });
-      if (error || !data) throw new Error('Failed to update lists.');
+      if (error || !data) throw saveErrorFor(response, error);
       return data;
     },
     // Optimistic like every other note mutation: `belongsToView` keys off `listIds`, so without

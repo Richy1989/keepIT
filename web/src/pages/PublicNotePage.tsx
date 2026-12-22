@@ -1,11 +1,14 @@
-import { useEffect, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { BrandMark } from '../components/BrandMark';
 import { CheckIcon, KeyIcon } from '../components/icons';
 import { Markdown } from '../features/notes/Markdown';
 import { ChecklistEditor } from '../features/notes/ChecklistEditor';
 import { NoteTile } from '../features/notes/BackgroundPicker';
-import { checklistSections, indentOf } from '../features/notes/checklist';
+import { checklistSections, indentOf, withItemIds } from '../features/notes/checklist';
+import { MAX_TITLE } from '../features/notes/draftSaver';
+import { openDraft, VISITOR } from '../features/notes/unsavedNotes';
+import { useBodyCaret } from '../features/notes/useBodyCaret';
 import { noteColor } from '../features/notes/palette';
 import { splitMedia, type MediaSize } from '../features/notes/media/queries';
 import { formatDuration } from '../features/notes/media/duration';
@@ -18,10 +21,7 @@ import {
 } from '../features/notes/publicNoteQueries';
 import { useObjectUrl } from '../lib/useObjectUrl';
 import { cn } from '../lib/cn';
-import type { ChecklistItemDto, NoteField, NoteMediaDto, PublicNoteDto } from '../api/types';
-
-/** How long typing must pause before a visitor's edit is saved. */
-const SAVE_DELAY_MS = 800;
+import type { ChecklistItemDto, NoteMediaDto, PublicNoteDto } from '../api/types';
 
 /**
  * The page a public link opens (`/p#<token>`, ARCHITECTURE.md "Public links"), signed in or not.
@@ -135,51 +135,6 @@ function PasswordForm({ wrong, busy, onSubmit }: { wrong: boolean; busy: boolean
   );
 }
 
-/** What a visitor can change. */
-interface Draft {
-  title: string;
-  body: string;
-  items: ChecklistItemDto[];
-}
-
-const draftOf = (note: PublicNoteDto): Draft => ({
-  title: note.title ?? '',
-  body: note.body ?? '',
-  items: note.checklistItems,
-});
-
-/** A checklist's content, without the stored order the server renumbers on every save. */
-const itemsKey = (items: ChecklistItemDto[]) =>
-  JSON.stringify(items.map(({ id, text, isChecked, indent }) => [id ?? null, text, isChecked, indent ?? 0]));
-
-/** The fields in which `draft` differs from `saved`. */
-function changedFields(draft: Draft, saved: Draft): NoteField[] {
-  const fields: NoteField[] = [];
-  if (draft.title !== saved.title) fields.push('Title');
-  if (draft.body !== saved.body) fields.push('Body');
-  if (itemsKey(draft.items) !== itemsKey(saved.items)) fields.push('ChecklistItems');
-  return fields;
-}
-
-/** A random v4 UUID. `crypto.randomUUID` exists only on https; `getRandomValues` everywhere. */
-function newUuid(): string {
-  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
-  const b = globalThis.crypto.getRandomValues(new Uint8Array(16));
-  b[6] = (b[6] & 0x0f) | 0x40;
-  b[8] = (b[8] & 0x3f) | 0x80;
-  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-}
-
-/**
- * Gives each new row (the editor makes them with no id) an id of its own. The server keeps an id it
- * is sent when no other row has it, so the saved row comes back as the same row, instead of
- * looking like a different one and being saved again.
- */
-function withItemIds(items: ChecklistItemDto[]): ChecklistItemDto[] {
-  return items.some((i) => !i.id) ? items.map((i) => (i.id ? i : { ...i, id: newUuid() })) : items;
-}
-
 function PublicNote({
   token,
   password,
@@ -195,66 +150,23 @@ function PublicNote({
   const swatch = noteColor(note.color);
   const { images, recordings } = splitMedia(note.media);
 
-  // The visitor's own copy while they edit. `saved` is the note as the server last confirmed it,
-  // what an edit is measured against (and the checklist merge's base, so an item the owner ticked
-  // meanwhile stays ticked).
-  const [draft, setDraft] = useState<Draft>(() => draftOf(note));
-  const [saved, setSaved] = useState<Draft>(() => draftOf(note));
-  const dirty = changedFields(draft, saved).length > 0;
+  // What the visitor types, saved as they go and kept when a save fails (see DraftSaver).
+  const [saver] = useState(() =>
+    openDraft(VISITOR, token, note, { content: (body) => save.mutateAsync(body) }),
+  );
+  const { draft, dirty, saving, saved, error } = useSyncExternalStore(saver.subscribe, saver.getState);
   const [preview, setPreview] = useState(false);
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
+  useBodyCaret(bodyRef, saver, draft.body);
 
   // Hold off re-opening the link while there is something unsaved or a save is in flight.
-  const busy = dirty || save.isPending;
+  const busy = dirty || saving;
   useEffect(() => onEditing(busy), [busy, onEditing]);
+  // Someone else's change (the owner, another visitor) arrives with a re-open.
+  useEffect(() => saver.offer(note), [saver, note]);
+  useEffect(() => () => saver.flush(), [saver]);
 
-  // Someone else's change (the owner, another visitor) arrives with a re-open: take it when the
-  // visitor has nothing of their own pending.
-  /* eslint-disable react-hooks/set-state-in-effect -- adopting newer server data into the draft */
-  useEffect(() => {
-    if (busy) return;
-    const fresh = draftOf(note);
-    setSaved(fresh);
-    setDraft(fresh);
-  }, [note, busy]);
-  /* eslint-enable react-hooks/set-state-in-effect */
-
-  // Save once typing pauses.
-  useEffect(() => {
-    if (!note.canEdit || !dirty || save.isPending) return;
-    const timer = setTimeout(() => {
-      const fields = changedFields(draft, saved);
-      if (fields.length === 0) return;
-      const items = withItemIds(draft.items);
-      const sent = items === draft.items ? draft : { ...draft, items };
-      if (sent !== draft) setDraft(sent);
-      save.mutate(
-        {
-          ticket: note.viewTicket,
-          body: {
-            type: note.type,
-            title: sent.title || null,
-            body: sent.body || null,
-            checklistItems: sent.items,
-            checklistBase: saved.items,
-            fields,
-          },
-        },
-        {
-          onSuccess: (confirmed) => {
-            const now = draftOf(confirmed);
-            setSaved(now);
-            // Nothing typed since: take the server's copy (merged with anyone else's change).
-            setDraft((current) => (current === sent ? now : current));
-          },
-          // Rolled back: the visitor's copy goes back to what the server has.
-          onError: () => setDraft(saved),
-        },
-      );
-    }, SAVE_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [draft, saved, dirty, note, save]);
-
-  const status = save.isPending ? 'Saving…' : dirty ? 'Unsaved' : save.isSuccess ? 'Saved' : null;
+  const status = saving ? 'Saving…' : dirty ? 'Unsaved' : saved ? 'Saved' : null;
 
   return (
     <article
@@ -274,9 +186,9 @@ function PublicNote({
       {note.canEdit ? (
         <input
           value={draft.title}
-          onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+          onChange={(e) => saver.edit({ title: e.target.value })}
           placeholder="Title"
-          maxLength={200}
+          maxLength={MAX_TITLE}
           aria-label="Title"
           className="w-full bg-transparent text-xl font-semibold tracking-[-0.01em] text-text outline-none placeholder:text-text-faint"
         />
@@ -295,7 +207,7 @@ function PublicNote({
       <div className="mt-3">
         {note.type === 'Checklist' ? (
           note.canEdit ? (
-            <ChecklistEditor items={draft.items} onChange={(items) => setDraft({ ...draft, items })} />
+            <ChecklistEditor items={draft.items} onChange={(items) => saver.edit({ items: withItemIds(items) })} />
           ) : (
             <ReadOnlyChecklist items={note.checklistItems} />
           )
@@ -322,8 +234,9 @@ function PublicNote({
               <Markdown text={draft.body} />
             ) : (
               <textarea
+                ref={bodyRef}
                 value={draft.body}
-                onChange={(e) => setDraft({ ...draft, body: e.target.value })}
+                onChange={(e) => saver.edit({ body: e.target.value })}
                 placeholder="Note"
                 aria-label="Note"
                 rows={Math.max(6, draft.body.split('\n').length + 1)}
@@ -345,9 +258,14 @@ function PublicNote({
             {status}
           </span>
         )}
-        {save.isError && (
+        {error && (
           <span role="alert" className="text-danger">
-            {(save.error as Error).message}
+            {error.message}{' '}
+            {error.kind !== 'gone' && (
+              <button type="button" onClick={saver.flush} className="focus-ring rounded font-medium underline">
+                Try again
+              </button>
+            )}
           </span>
         )}
         <Link to="/" className="ml-auto hover:text-text-muted hover:underline">

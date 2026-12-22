@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useCreateNote } from './queries';
 import { noteColor } from './palette';
 import { ChecklistEditor } from './ChecklistEditor';
 import { rowsToSave, switchNoteType } from './checklist';
+import { MAX_TITLE } from './draftSaver';
+import { forgetNewNote, holdPage, keepNewNote, type NewNoteDraft } from './unsavedNotes';
 import { BackgroundPicker, NoteTile } from './BackgroundPicker';
 import { NOTE_BACKGROUNDS } from './backgroundImages';
 import { ColorPicker } from '../../components/ColorPicker';
@@ -11,11 +12,11 @@ import { cn } from '../../lib/cn';
 import { isAcceptedImage } from './media/useMediaUpload';
 import { onListEnter } from './listEnter';
 import { onHighlightKey } from './highlightKey';
-import {
-  useUploadNoteMedia,
-  ACCEPTED_IMAGE_TYPES,
-  MAX_IMAGES_PER_NOTE,
-} from './media/queries';
+import { ACCEPTED_IMAGE_TYPES, MAX_IMAGES_PER_NOTE } from './media/queries';
+import { useAuth } from '../../auth/AuthContext';
+import { useOfferUndo } from '../../components/undoContext';
+import { SaveError } from '../../lib/apiError';
+import { newUuid } from '../../lib/uuid';
 import type { ChecklistItemDto, NoteType } from '../../api/types';
 
 /** A file chosen before the note exists, with its local preview URL. */
@@ -24,32 +25,76 @@ interface QueuedFile {
   url: string;
 }
 
+/** Whether there is anything to save. Images alone are enough to make a note worth it. */
+const hasContent = (d: NewNoteDraft) =>
+  Boolean(d.title.trim() || d.body.trim() || rowsToSave(d.items).length || d.files.length);
+
 /**
  * The pinned "Take a note…" composer. Collapsed it's a single bar; clicking expands it inline into
  * a card with a title, body (or checklist), and a color picker. Saving is explicit — only the Save
- * button commits the note; clicking outside discards the draft. New notes are filed into whichever
- * lists are currently being filtered.
+ * button commits the note; clicking outside discards the draft and offers it back. New notes are
+ * filed into whichever lists are currently being filtered. `reopened` is a draft to go on with: one
+ * discarded by mistake, or one that couldn't be saved.
  */
-export function NoteComposer({ defaultListIds }: { defaultListIds: string[] }) {
-  const create = useCreateNote();
+export function NoteComposer({
+  defaultListIds,
+  reopened,
+  onReopen,
+  onSave,
+  attachError,
+  onAttachError: setAttachError,
+}: {
+  defaultListIds: string[];
+  reopened: NewNoteDraft | null;
+  onReopen: (draft: NewNoteDraft) => void;
+  onSave: (draft: NewNoteDraft) => void;
+  attachError: string | null;
+  onAttachError: (message: string | null) => void;
+}) {
+  const { user } = useAuth();
+  const offerUndo = useOfferUndo();
   const ref = useRef<HTMLDivElement>(null);
 
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(reopened !== null);
+  const [id, setId] = useState(() => reopened?.id ?? newUuid());
   const [showColors, setShowColors] = useState(false);
-  const [type, setType] = useState<NoteType>('Text');
-  const [title, setTitle] = useState('');
-  const [body, setBody] = useState('');
-  const [items, setItems] = useState<ChecklistItemDto[]>([]);
-  const [color, setColor] = useState('default');
-  const [background, setBackground] = useState<string | null>(null);
+  const [type, setType] = useState<NoteType>(reopened?.type ?? 'Text');
+  const [title, setTitle] = useState(reopened?.title ?? '');
+  const [body, setBody] = useState(reopened?.body ?? '');
+  const [items, setItems] = useState<ChecklistItemDto[]>(reopened?.items ?? []);
+  const [color, setColor] = useState(reopened?.color ?? 'default');
+  const [background, setBackground] = useState<string | null>(reopened?.background ?? null);
   // What the Text ↔ Checklist switch would make of the draft; null when its text is too long for a
   // checklist, which turns the switch off.
   const switched = useMemo(() => switchNoteType(type, body, items), [type, body, items]);
 
-  const uploadMedia = useUploadNoteMedia();
   const fileInput = useRef<HTMLInputElement>(null);
-  const [queued, setQueued] = useState<QueuedFile[]>([]);
-  const [attachError, setAttachError] = useState<string | null>(null);
+  const [queued, setQueued] = useState<QueuedFile[]>(() =>
+    (reopened?.files ?? []).map((file) => ({ file, url: URL.createObjectURL(file) })),
+  );
+
+  const draft: NewNoteDraft = {
+    id, type, title, body, items, color, background,
+    listIds: reopened?.listIds ?? defaultListIds,
+    files: queued.map((q) => q.file),
+  };
+  const unsaved = open && hasContent(draft);
+
+  // Closing the page asks first while something is typed. When the composer itself goes away (the
+  // session ended), the draft is kept instead, for whoever wrote it.
+  useEffect(() => (unsaved ? holdPage() : undefined), [unsaved]);
+  const latest = useRef<NewNoteDraft | null>(null);
+  useEffect(() => {
+    latest.current = unsaved ? draft : null;
+  });
+  const owner = user?.id ?? '';
+  const reopenedId = reopened?.id;
+  useEffect(() => {
+    if (reopenedId) forgetNewNote(reopenedId);
+    return () => {
+      if (latest.current) keepNewNote(owner, latest.current, new SaveError('You were still writing it.', 'refused'));
+    };
+  }, [owner, reopenedId]);
 
   /** Queues files for upload once the note exists, with a local preview in the meantime. */
   function addFiles(files: File[]) {
@@ -67,6 +112,7 @@ export function NoteComposer({ defaultListIds }: { defaultListIds: string[] }) {
 
   function reset() {
     setOpen(false);
+    setId(newUuid());
     setShowColors(false);
     setType('Text');
     setTitle('');
@@ -81,56 +127,24 @@ export function NoteComposer({ defaultListIds }: { defaultListIds: string[] }) {
   }
 
   function save() {
-    const cleanItems = rowsToSave(items);
-    // Images alone are enough to make a note worth saving, even with no text at all.
-    const hasContent = Boolean(title.trim() || body.trim() || cleanItems.length || queued.length);
-    if (!hasContent) {
-      reset();
-      return;
-    }
-
-    // Both sides are sent whatever `type` is: the Text ↔ Checklist switch converts one into the
-    // other and empties the side it leaves (`switchNoteType`), so the side not shown is empty.
-    const created = create.mutateAsync({
-      type,
-      title: title.trim() || null,
-      body: body.trim() || null,
-      color: color === 'default' ? null : color,
-      background,
-      checklistItems: cleanItems,
-      listIds: defaultListIds,
-    });
-
-    // Capture the queue before reset clears it; the composer collapses immediately either way, so
-    // the note never appears to hang while its images upload.
-    const files = queued.map((q) => q.file);
+    // The composer collapses at once either way, so the note never appears to hang while it and its
+    // images upload.
+    if (unsaved) onSave(draft);
     reset();
-
-    if (files.length) {
-      void (async () => {
-        try {
-          const note = await created;
-          for (const file of files) {
-            await uploadMedia.mutateAsync({ noteId: note.id, file });
-          }
-        } catch {
-          // The note itself is already saved — a failed attachment must not discard the text.
-          setAttachError('The note was saved, but some images could not be attached.');
-        }
-      })();
-    }
   }
 
-  // Click-outside cancels: the draft is discarded and the composer collapses. Saving is explicit —
-  // only the Save button commits the note.
+  // Click-outside cancels: the draft is discarded, with an Undo, and the composer collapses. Saving
+  // is explicit — only the Save button commits the note.
   useEffect(() => {
     if (!open) return;
     function onDown(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) reset();
+      if (!ref.current || ref.current.contains(e.target as Node)) return;
+      if (unsaved) offerUndo('Note discarded', () => onReopen(draft));
+      reset();
     }
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
-  }, [open]);
+  });
 
   const swatch = noteColor(color);
 
@@ -227,6 +241,7 @@ export function NoteComposer({ defaultListIds }: { defaultListIds: string[] }) {
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           placeholder="Title"
+          maxLength={MAX_TITLE}
           className="w-full bg-transparent text-base font-medium outline-none placeholder:text-text-faint"
         />
         <div className="mt-2">

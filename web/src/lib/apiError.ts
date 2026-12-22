@@ -44,3 +44,31 @@ export function apiErrorMessageFor(
   }
   return apiErrorMessage(error, fallback);
 }
+
+/**
+ * Why something typed isn't saved. `unreachable` may pass by itself and is tried again; `refused`
+ * stays refused until the text changes; `gone` means there is nothing left to save it to.
+ */
+export class SaveError extends Error {
+  readonly kind: 'unreachable' | 'refused' | 'gone';
+
+  constructor(message: string, kind: SaveError['kind']) {
+    super(message);
+    this.kind = kind;
+  }
+}
+
+/** The {@link SaveError} for an API answer that isn't a success. */
+export function saveErrorFor(response: Response, error: unknown): SaveError {
+  const { status } = response;
+  if (status === 401 || status === 408 || status === 429 || status >= 500)
+    return new SaveError(apiErrorMessageFor(response, null, 'The server can’t be reached.'), 'unreachable');
+  if (status === 403 || status === 404)
+    return new SaveError('The note was deleted, or you can no longer edit it.', 'gone');
+  return new SaveError(apiErrorMessage(error, 'The server refused it.'), 'refused');
+}
+
+/** Any failure as a {@link SaveError}: what isn't one yet is a request that never got an answer. */
+export function asSaveError(e: unknown): SaveError {
+  return e instanceof SaveError ? e : new SaveError('The server can’t be reached.', 'unreachable');
+}

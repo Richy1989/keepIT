@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { newUuid } from '../../../lib/uuid';
 import { useUploadNoteMedia, ACCEPTED_IMAGE_TYPES } from './queries';
 
 /** One locally-previewed file that hasn't finished uploading. */
@@ -44,7 +45,7 @@ export function useMediaUpload(noteId: string | null) {
 
       for (const file of files.filter(isAcceptedImage)) {
         const url = URL.createObjectURL(file);
-        const id = crypto.randomUUID();
+        const id = newUuid();
         urls.current.push(url);
         setPending((p) => [...p, { id, url }]);
 

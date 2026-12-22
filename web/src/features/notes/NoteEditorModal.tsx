@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useSetNoteLists, useUpdateNote } from './queries';
 import { useNoteStateWithUndo } from './useNoteStateWithUndo';
 import { useRevokeShare } from './shareQueries';
 import { noteColor } from './palette';
 import { ChecklistEditor } from './ChecklistEditor';
-import { checklistSections, indentOf, rowsToSave, switchNoteType } from './checklist';
+import { checklistSections, indentOf, switchNoteType, withItemIds } from './checklist';
+import { MAX_TITLE } from './draftSaver';
+import { openDraft, type NotePlace } from './unsavedNotes';
+import { useBodyCaret } from './useBodyCaret';
 import { TickedHeader } from './TickedHeader';
 import { Markdown } from './Markdown';
 import { MarkdownToolbar } from './MarkdownToolbar';
@@ -42,14 +45,7 @@ import {
 } from '../../components/icons';
 import { cn } from '../../lib/cn';
 import { useFocusTrap } from '../../lib/useFocusTrap';
-import type { ChecklistItemDto, NoteDto, NoteField, NoteType } from '../../api/types';
-
-/** Returns true when two id sets differ (order-independent). */
-function listsChanged(a: string[], b: string[]): boolean {
-  if (a.length !== b.length) return true;
-  const set = new Set(a);
-  return b.some((id) => !set.has(id));
-}
+import type { ChecklistItemDto, NoteDto } from '../../api/types';
 
 const EXPANDED_STORAGE = 'keepit:editor-expanded';
 
@@ -74,15 +70,25 @@ function storeExpanded(expanded: boolean) {
 }
 
 /**
- * Full-note editor shown over the grid. Edits title, body/checklist, color, and list membership;
- * persists on close (content via PUT, list membership via the per-user lists endpoint) only when
- * something actually changed.
+ * Full-note editor shown over the grid. Edits title, body/checklist, color, and list membership,
+ * saved as they are made (content via PUT, list membership via the per-user lists endpoint): the
+ * text is in a {@link DraftSaver}, which keeps it when a save fails, also after the editor closed.
+ * Someone else's change shows up here while nothing of the user's own is unsaved.
  *
  * On a shared note the caller's access governs what's editable: a viewer (`canEdit === false`) sees
  * the content read-only but can still file it into their own lists (list membership is per-user).
  * Only the owner can open the share dialog.
  */
-export function NoteEditorModal({ note, onClose }: { note: NoteDto; onClose: () => void }) {
+export function NoteEditorModal({
+  note,
+  place,
+  onClose,
+}: {
+  note: NoteDto;
+  /** Where the editor was opened from, to come back to if the note can't be saved. */
+  place: NotePlace;
+  onClose: () => void;
+}) {
   const update = useUpdateNote();
   const setLists = useSetNoteLists();
   const moveWithUndo = useNoteStateWithUndo();
@@ -106,17 +112,25 @@ export function NoteEditorModal({ note, onClose }: { note: NoteDto; onClose: () 
     revoke.mutate(user.id, { onSettled: onClose });
   }
 
-  // The note as it was when the editor opened: what a save compares against to find what this
-  // editor changed. Not `note` itself — realtime keeps that current, so a title a collaborator
-  // changed meanwhile would look like this editor's change and be sent back over theirs.
-  const [opened] = useState(note);
-  const [type, setType] = useState<NoteType>(note.type);
-  const [title, setTitle] = useState(note.title ?? '');
-  const [body, setBody] = useState(note.body ?? '');
-  const [items, setItems] = useState<ChecklistItemDto[]>(note.checklistItems);
-  const [color, setColor] = useState(note.color ?? 'default');
-  const [background, setBackground] = useState<string | null>(note.background ?? null);
-  const [listIds, setListIds] = useState<string[]>(note.listIds);
+  const [saver] = useState(() =>
+    openDraft(
+      user?.id ?? '',
+      note.id,
+      note,
+      {
+        content: (body) => update.mutateAsync({ id: note.id, body }),
+        lists: (listIds) => setLists.mutateAsync({ id: note.id, listIds }),
+      },
+      place,
+    ),
+  );
+  const { draft, dirty, saving, saved, error } = useSyncExternalStore(saver.subscribe, saver.getState);
+  const { type, title, body, items, color, background, listIds } = draft;
+  const setBody = (body: string) => saver.edit({ body });
+  const setListIds = (listIds: string[]) => saver.edit({ listIds });
+  useEffect(() => saver.offer(note), [saver, note]);
+  // However the editor goes away (closed, or the note left this view), what is typed is sent.
+  useEffect(() => () => saver.flush(), [saver]);
   // The lists it is in, in the sidebar's order; a list made elsewhere waits for the lists query.
   const noteLists = (allLists ?? []).filter((l) => listIds.includes(l.id));
   const [showColors, setShowColors] = useState(false);
@@ -130,63 +144,15 @@ export function NoteEditorModal({ note, onClose }: { note: NoteDto; onClose: () 
   // checklist, which turns the switch off.
   const switched = useMemo(() => switchNoteType(type, body, items), [type, body, items]);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
+  useBodyCaret(bodyRef, saver, body);
   const panelRef = useRef<HTMLDivElement>(null);
   // Released for the share dialog, the leave confirmation and the image viewer alike: each renders
   // outside the panel, so a trap scoped to the panel would keep pulling focus back out of them.
   // Whichever child is up owns the tab ring while it is.
   useFocusTrap(panelRef, !showShare && !confirmLeave && lightbox === null);
 
-  /** Sends what this editor changed, if anything. Every way out of the editor goes through here. */
-  function persist() {
-    const cleanItems = rowsToSave(items);
-
-    // Both sides are compared and saved, whatever `type` is. The Text ↔ Checklist switch converts
-    // one into the other and empties the side it leaves (`switchNoteType`), so a switched note
-    // sends both: the content in its new form, and the old form cleared, which leaves nothing
-    // hidden behind the switch on the server either.
-    const nextBody = body.trim() || null;
-    const nextColor = color === 'default' ? null : color;
-    // What differs from the note as it was opened, and so all the update sets: a collaborator may
-    // have changed another part meanwhile, which sending the whole note would undo.
-    const changed: NoteField[] = [];
-    if (type !== opened.type) changed.push('Type');
-    if ((title.trim() || null) !== (opened.title ?? null)) changed.push('Title');
-    if (nextBody !== (opened.body ?? null)) changed.push('Body');
-    if (nextColor !== (opened.color ?? null)) changed.push('Color');
-    if (background !== (opened.background ?? null)) changed.push('Background');
-    if (
-      JSON.stringify(cleanItems.map((i) => [i.text, indentOf(i), i.isChecked])) !==
-      JSON.stringify(opened.checklistItems.map((i) => [i.text, indentOf(i), i.isChecked]))
-    ) {
-      changed.push('ChecklistItems');
-    }
-
-    // Only owners/editors persist content; viewers can't (the server would 403 anyway).
-    if (canEdit && changed.length > 0) {
-      update.mutate({
-        id: note.id,
-        body: {
-          type,
-          title: title.trim() || null,
-          body: nextBody,
-          color: nextColor,
-          background,
-          checklistItems: cleanItems,
-          // The rows this editor opened with, so the server applies only what it changed and keeps
-          // what someone else ticked, added or deleted while it was open (see checklistMerge.ts).
-          checklistBase: [...opened.checklistItems].sort((a, b) => a.order - b.order),
-          fields: changed,
-        },
-      });
-    }
-    // List membership is per-user — allowed even for viewers.
-    if (listsChanged(listIds, opened.listIds)) {
-      setLists.mutate({ id: note.id, listIds });
-    }
-  }
-
   function save() {
-    persist();
+    saver.flush();
     onClose();
   }
 
@@ -195,7 +161,7 @@ export function NoteEditorModal({ note, onClose }: { note: NoteDto; onClose: () 
    * first, so the note comes back as it was left. Trash is per-user state, so viewers may too.
    */
   function trashOrRestore() {
-    persist();
+    saver.flush();
     if (note.isTrashed) moveWithUndo(note.id, { isTrashed: false }, 'Note restored');
     else moveWithUndo(note.id, { isTrashed: true }, 'Note moved to trash');
     onClose();
@@ -210,7 +176,7 @@ export function NoteEditorModal({ note, onClose }: { note: NoteDto; onClose: () 
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [type, title, body, items, color, background, listIds, showShare, confirmLeave]);
+  }, [showShare, confirmLeave]);
 
   const swatch = noteColor(color);
 
@@ -279,6 +245,22 @@ export function NoteEditorModal({ note, onClose }: { note: NoteDto; onClose: () 
             onOpen={setLightbox}
           />
 
+          {error && (
+            <div
+              role="alert"
+              className="mb-2 flex items-start justify-between gap-2 rounded-lg bg-danger-bg px-3 py-2 text-sm text-danger"
+            >
+              <span>Your changes aren’t saved yet. {error.message}</span>
+              <button
+                type="button"
+                onClick={saver.flush}
+                className="focus-ring shrink-0 rounded px-1 font-medium hover:bg-overlay-hover"
+              >
+                Try again
+              </button>
+            </div>
+          )}
+
           {errors.map((message, i) => (
             <div
               key={`${message}-${i}`}
@@ -299,15 +281,16 @@ export function NoteEditorModal({ note, onClose }: { note: NoteDto; onClose: () 
           <input
             autoFocus
             value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            onChange={(e) => saver.edit({ title: e.target.value })}
             placeholder="Title"
+            maxLength={MAX_TITLE}
             readOnly={!canEdit}
             className="w-full bg-transparent text-lg font-medium outline-none placeholder:text-text-faint"
           />
           {type === 'Checklist' ? (
             <div className="mt-3">
               {canEdit ? (
-                <ChecklistEditor items={items} onChange={setItems} />
+                <ChecklistEditor items={items} onChange={(rows) => saver.edit({ items: withItemIds(rows) })} />
               ) : (
                 <ReadOnlyChecklist items={items} />
               )}
@@ -373,7 +356,7 @@ export function NoteEditorModal({ note, onClose }: { note: NoteDto; onClose: () 
                   type="button"
                   aria-label={`Remove from ${l.name}`}
                   title={`Remove from ${l.name}`}
-                  onClick={() => setListIds((cur) => cur.filter((id) => id !== l.id))}
+                  onClick={() => setListIds(listIds.filter((id) => id !== l.id))}
                   className="focus-ring grid size-5 shrink-0 place-items-center rounded-full transition hover:bg-overlay-hover"
                 >
                   <XIcon className="text-[0.7rem]" />
@@ -396,8 +379,12 @@ export function NoteEditorModal({ note, onClose }: { note: NoteDto; onClose: () 
 
           {showColors && canEdit && (
             <div className="mt-4 rounded-lg border border-border-subtle bg-canvas/40 p-2">
-              <ColorPicker value={color} onPick={setColor} />
-              <BackgroundPicker value={background} color={color} onPick={setBackground} />
+              <ColorPicker value={color} onPick={(color) => saver.edit({ color })} />
+              <BackgroundPicker
+                value={background}
+                color={color}
+                onPick={(background) => saver.edit({ background })}
+              />
             </div>
           )}
 
@@ -423,9 +410,7 @@ export function NoteEditorModal({ note, onClose }: { note: NoteDto; onClose: () 
                   }
                   onClick={() => {
                     if (!switched) return;
-                    setType(switched.type);
-                    setBody(switched.body);
-                    setItems(switched.items);
+                    saver.edit({ ...switched, items: withItemIds(switched.items) });
                   }}
                   disabled={!switched}
                 >
@@ -476,6 +461,9 @@ export function NoteEditorModal({ note, onClose }: { note: NoteDto; onClose: () 
             )}
           </div>
           <div className="flex items-center gap-1">
+            <span role="status" className="px-1 text-xs text-text-faint">
+              {saving ? 'Saving…' : dirty ? '' : saved ? 'Saved' : ''}
+            </span>
             <EditorTool
               label={expanded ? 'Shrink' : 'Expand'}
               onClick={() => {

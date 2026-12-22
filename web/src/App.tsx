@@ -1,5 +1,7 @@
+import { useEffect } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from './auth/AuthContext';
+import { setDraftUser } from './features/notes/unsavedNotes';
 import { AuthPage } from './pages/AuthPage';
 import { HomePage } from './pages/HomePage';
 import { PublicNotePage } from './pages/PublicNotePage';
@@ -8,8 +10,12 @@ import { SettingsPage } from './pages/SettingsPage';
 
 /** Top-level routing + auth gating. Shows a brief splash while the session is being restored. */
 export function App() {
-  const { status } = useAuth();
+  const { status, user } = useAuth();
   const { pathname } = useLocation();
+
+  // Text that isn't saved yet belongs to whoever typed it, and goes out only while they're signed in.
+  const userId = user?.id ?? null;
+  useEffect(() => setDraftUser(userId), [userId]);
 
   // A public link opens for anyone, signed in or not: it never waits on the session.
   if (pathname === '/p') return <PublicNotePage />;

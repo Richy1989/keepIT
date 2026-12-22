@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
-import { apiErrorMessage } from '../../lib/apiError';
+import { SaveError, saveErrorFor } from '../../lib/apiError';
 import type { PublicNoteDto, UpdateNoteDto } from '../../api/types';
 import type { MediaSize } from './media/queries';
 
@@ -77,17 +77,22 @@ export function useSavePublicNote(token: string, password: string | null) {
   const qc = useQueryClient();
   const key = publicNoteKey(token, password);
   return useMutation({
-    mutationFn: async ({ ticket, body }: { ticket: string; body: UpdateNoteDto }) => {
-      const { data, error, response } = await api.PUT('/api/public/note', {
-        body,
-        headers: { 'X-View-Ticket': ticket },
-      });
-      if (response.status === 403 || response.status === 404)
-        throw new Error('This link no longer lets you edit. Reload the page to see the note as it is.');
-      if (error || !data) throw new Error(apiErrorMessage(error, 'Your change could not be saved.'));
-      return data;
+    mutationFn: async (body: UpdateNoteDto) => {
+      const put = (ticket: string) =>
+        api.PUT('/api/public/note', { body, headers: { 'X-View-Ticket': ticket } });
+      let answer = await put(qc.getQueryData<PublicNoteDto>(key)?.viewTicket ?? '');
+      if (answer.response.status === 403 || answer.response.status === 404) {
+        // The ticket may only have run out, since the link isn't re-opened while there is something
+        // unsaved: ask for a new one before telling the visitor their text has nowhere to go.
+        const { data: opened } = await api.POST('/api/public/open', { body: { token, password } });
+        if (opened?.canEdit) answer = await put(opened.viewTicket);
+        if (answer.response.status === 403 || answer.response.status === 404)
+          throw new SaveError('This link no longer lets you edit. Copy your text before you leave the page.', 'gone');
+      }
+      if (answer.error || !answer.data) throw saveErrorFor(answer.response, answer.error);
+      return answer.data;
     },
-    onMutate: async ({ body }) => {
+    onMutate: async (body) => {
       await qc.cancelQueries({ queryKey: key });
       const previous = qc.getQueryData<PublicNoteDto>(key);
       if (previous) {
