@@ -24,7 +24,7 @@ jobs:
   release:
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Derive versions from the tag. versionCode = X*1000000 + Y*10000 + Z*100 + S, where S is 99
       # for the release and N for its beta N, so every beta of X.Y.Z installs over the release
@@ -67,12 +67,12 @@ jobs:
           fi
 
       # ---- Docker image (web + API) to Docker Hub ----
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - uses: docker/metadata-action@v6
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         id: meta
         with:
           images: richy1989/keepit
@@ -82,7 +82,7 @@ jobs:
             type=semver,pattern={{version}}
             type=raw,value=latest,enable=${{ env.PRERELEASE == 'false' }}
             type=raw,value=beta,enable=${{ env.PRERELEASE == 'true' }}
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/Dockerfile
@@ -100,7 +100,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       # ---- Signed Android APK ----
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
@@ -161,7 +161,7 @@ jobs:
             python3 -c 'import sys; p = sys.argv[1]; t = open(p, encoding="utf-8").read()[:499]; open(p, "w", encoding="utf-8").write(t[:t.rfind(" ")] + "…")' "$OUT"
           fi
           cat "$OUT"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: google-play
           path: ${{ runner.temp }}/play/
@@ -223,7 +223,7 @@ jobs:
             echo
             echo "**Android:** the APK is attached below: download and install it directly (sideload)."
           } > "$RUNNER_TEMP/release-notes.md"
-      - uses: softprops/action-gh-release@v3
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           files: ${{ runner.temp }}/keepit-*.apk
           prerelease: ${{ env.PRERELEASE }}
@@ -254,7 +254,7 @@ jobs:
           else
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: steps.setup.outputs.enabled == 'true'
         with:
           name: google-play

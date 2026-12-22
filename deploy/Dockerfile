@@ -56,6 +56,7 @@ WORKDIR /app
 COPY --from=api /app/publish ./
 COPY --from=web /web/dist /usr/share/nginx/html
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
+COPY web/security-headers.conf /etc/nginx/keepit-security-headers.conf
 COPY deploy/entrypoint.sh /entrypoint.sh
 COPY deploy/healthcheck.sh /healthcheck.sh
 RUN chmod +x /entrypoint.sh /healthcheck.sh \

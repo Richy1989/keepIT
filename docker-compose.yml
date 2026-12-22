@@ -62,6 +62,10 @@ services:
       # register your accounts first, then set ALLOW_REGISTRATION=false in .env to close sign-up
       # (existing users keep working; only /api/auth/register is refused).
       App__AllowRegistration: ${ALLOW_REGISTRATION:-true}
+      # Space for images and voice notes, in bytes: what one account may use (default 5 GiB), and what
+      # must stay free on the disk for an upload to be taken (default 512 MiB). 0 turns either off.
+      App__Media__MaxBytesPerUser: ${MEDIA_MAX_BYTES_PER_USER:-5368709120}
+      App__Media__MinFreeDiskBytes: ${MEDIA_MIN_FREE_DISK_BYTES:-536870912}
       # How much the API logs. Information (default): start-up, warnings, errors and the few events
       # worth knowing about. Debug adds a line per request, for looking into something.
       Serilog__MinimumLevel__Default: ${LOG_LEVEL:-Information}
