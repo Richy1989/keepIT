@@ -66,7 +66,9 @@ The C# DTOs are the single source of truth for the API shape.
   kotlinx.serialization): no Kotlin OpenAPI generator is wired up yet. The C# DTOs remain
   authoritative — when one changes, `Dtos.kt` must be updated by hand to match. Enum-like
   fields travel as their C# enum names and are modeled as strings with the known values as
-  constants. Wiring up a generated Kotlin client is still the intended end state.
+  constants. `DtoParityTest` compares the two (through the web's generated `schema.d.ts`), so a
+  field added, renamed or made nullable on one side only fails the Android unit tests. Wiring up a
+  generated Kotlin client is still the intended end state.
 
 ## Backend (`keepITCore`, .NET 10)
 
@@ -269,18 +271,24 @@ the API issues tokens.
   where most tests count the notes they make.
 - `POST /login` — credentials → access token + refresh cookie. Failed attempts count toward
   Identity's per-account **lockout**; a locked account gets the same generic 401 as bad
-  credentials (no account/lock-state enumeration). Every 401 is a `LoginFailureDto`; for an
+  credentials (no account/lock-state enumeration). An address without an account costs the same
+  password check as one with, so the answer's timing doesn't tell them apart either. Every 401 is a `LoginFailureDto`; for an
   account with **two-factor** on, the right password alone gets one with `twoFactorRequired`
   set, and the client sends the sign-in again with `twoFactorCode` (see **Two-factor
   authentication** below).
 - `POST /refresh` — rotates the cookie, returns a new access token. No access token required.
 - `POST /logout` — revokes the current refresh token and clears the cookie. Idempotent.
-- `POST /changepassword` — verifies the current password, sets the new one, then **revokes
+- `POST /changepassword` — verifies the current password (a wrong one counts toward the lockout, here
+  and wherever else a signed-in caller must give it: a stolen session isn't a way to guess it), sets the new one, then **revokes
   every refresh token** (signs out all other devices) and issues fresh tokens so the current
-  device stays signed in.
+  device stays signed in. The other devices' **access tokens** end with it: each carries a mark of
+  the password it was issued under (the `pwm` claim, a keyed hash of the password hash), and one
+  whose mark no longer fits is refused. A token without the claim, from before it existed, passes
+  for the few minutes it has left.
 - `POST /forgot-password` — **always 204**, whether or not the account exists (no email
   enumeration). When it does, a single-use, time-limited Identity reset token is generated and
-  the link is delivered via `IEmailSender` (SMTP or the server log). The link points at the
+  the link is delivered via `IEmailSender` (SMTP or the server log), after the answer has gone out
+  (`BackgroundEmail`), so a slow mail server doesn't tell which addresses have an account. The link points at the
   frontend's `/reset-password` page. **An emailed link is built only from `App__PublicBaseUrl`**:
   with SMTP configured and no public URL set, no reset email is sent at all (an error is logged,
   and a warning at startup), and the response is still 204. So the gap isn't silent for an
@@ -336,7 +344,8 @@ abuse protection**).
   attempts, so there is no half-signed-in token to steal or expire. Only the right password
   reveals that an account uses two-factor; a wrong code counts toward the lockout like a wrong
   password (that, with the rate limit, is what stops code guessing: five tries per 15 minutes
-  against a million codes).
+  against a million codes). The count is cleared only when password and code are both right.
+- **Turning it on signs out every other device**, since they got in without it.
 - **Setting it up:** `setup` takes the password (a device left signed in mustn't be able to tie
   the account to someone else's phone) and returns a new key three ways: the `otpauth://` URI, the
   key in groups of four, and the URI as a QR code — `TwoFactorSetupDto.qrCode`, rows of `'1'`/`'0'`
@@ -386,7 +395,8 @@ in the API itself (`Infrastructure/Security/`) and in the nginx config:
 
 - **Rate limiting:** a global sliding window over a minute on everything, counted **per account**
   for a signed-in caller (`App__RateLimit__PerUserPerMinute`, default **600**) and **per client
-  IP** for everyone else (`App__RateLimit__PerIpPerMinute`, default **120**). It used to be per IP
+  IP** for everyone else (`App__RateLimit__PerIpPerMinute`, default **120**; an IPv6 caller by its
+  /64, the least a household gets, or picking a new address per request would lift every limit). It used to be per IP
   for everyone, and ordinary use reached it: a household shares one address, so all its phones,
   tabs and widgets shared one budget, and behind a proxy with too few hops configured every user
   of the server did. A signed-in caller has proved who they are, so the account is the fair unit.
@@ -421,7 +431,11 @@ in the API itself (`Infrastructure/Security/`) and in the nginx config:
   rejecting abuse before model binding instead of at Kestrel's ~28 MB default.
 - **Upload validation:** profile images are checked by extension, size (≤2 MB), **and content
   signature** (magic bytes — JPEG/PNG/GIF/WebP) in `Service/ImageService.cs`; stored under a
-  fresh GUID filename, never the client's (path-traversal defense).
+  fresh GUID filename, never the client's (path-traversal defense), and without the metadata, as for
+  note images: collaborators see the picture. Those stored before that are cleaned once per start
+  by `ProfileImageCleanupService`.
+- **A NUL character in any text is dropped** as the JSON is read (`NulStrippingStringConverter`):
+  PostgreSQL can't store one, so it was a 500, and in an offline queue one that came back for ever.
 - **Image decoding is bounded.** Decoding costs memory by pixel count, not file size, and a
   1.2 MB PNG can declare 400 megapixels (1.2 GB decoded). So note images are checked against
   `App__Media__MaxImagePixels` from the header before anything is decoded, only an animation's
@@ -446,8 +460,10 @@ in the API itself (`Infrastructure/Security/`) and in the nginx config:
   one, via `GET /api/settings/email-status`.
 - **nginx (`web/nginx.conf` and `deploy/nginx.conf`):** security headers (nosniff,
   frame-ancestors DENY, referrer policy, HSTS — inert on plain HTTP, effective under TLS) and
-  a same-origin **CSP** (inline script/style allowances only for the pre-paint theme script
-  and React inline note colors).
+  a same-origin **CSP**. Both configs include them from one file, `web/security-headers.conf`. The
+  one inline script, the pre-paint theme script in `index.html`, is allowed by its hash, which
+  `web/src/csp.test.ts` holds to the script; inline styles are allowed for React's note colors.
+  HSTS covers keepIT's own host only, never the subdomains, which aren't keepIT's to speak for.
 - **No credential from a URL is logged.** Two travel in URLs by necessity: the browser's hub
   `access_token` (see **SignalR auth**) and the `token` of a password-reset link
   (`/reset-password?email=…&token=…`). So no log of ours holds a query string or a referer. The
@@ -591,9 +607,19 @@ Recording a pending invite keyed by email and resolving it on signup is a planne
 - **Concurrent edits:** optimistic updates + SignalR keep editors roughly in sync. Each edit
   names the fields it changed (`UpdateNoteDto.fields`: type, title, body, colour, checklist) and the
   server sets only those, so two people changing different parts of a note both keep their change;
-  within one field, the edit that arrives last wins. Before, an update replaced the whole note, and
-  an edit queued offline on Android silently reverted whatever had changed meanwhile in the parts it
-  never touched. Merging text within a field (CRDT) is out of scope.
+  within one field, the edit that arrives last wins, except for the text and the checklist, which
+  merge (below). Before, an update replaced the whole note, and an edit queued offline on Android
+  silently reverted whatever had changed meanwhile in the parts it never touched.
+- **Text merges line by line.** An update may send `bodyBase`, the text its edit started from, and
+  the server applies only the lines that differ between that and `body` to the text as it is now
+  (`Notes/TextMerge.cs`, a three-way merge as in version control). Where both changed the same lines
+  both versions are kept, one below the other: a doubled line is easy to tidy up, a lost one is gone.
+  Without a base the text is replaced whole, as before, which is what older apps send. A merge that
+  would exceed the text limit is refused with a 400. Saves of one note run one after another in the
+  process, so two that arrive together both see the other's result. Only the server merges; the
+  clients take its result: the web and Android editors adopt a remote text while they have nothing
+  unsaved, with the caret kept beside the text it was in, and otherwise at their next save. It isn't
+  a CRDT: two people typing in the same line at once get that line twice.
 - **Shared checklists merge row by row.** Two people ticking the same shopping list, each sending
   their whole list, undid each other's ticks, deleted the row the other had just added and brought
   back rows the other had deleted. So an update may also send `checklistBase`, the rows it started
@@ -613,8 +639,7 @@ Recording a pending invite keyed by email and resolving it on signup is a planne
   from a tick on a card. The Android app also merges in its open editor, which takes in what a sync
   brings while it is open, so both people see each other's ticks without reopening the note; on a
   server older than 1.5.0 its editor keeps the list it opened, since every save replaces it there.
-  The web editor still shows the list it opened until it is closed, but its save no longer undoes
-  what changed meanwhile.
+  The web editor takes in the others' rows the same way.
 - **A create sent twice makes one thing.** A create's answer can be lost after the server has saved
   it (the connection drops, the app is killed), and the Android outbox then sends it again. So
   creating a note or a list, and uploading an attachment, may name the id the client picked
@@ -791,6 +816,15 @@ the server row.
 - **Realtime:** `realtime/RealtimeSync.tsx` — see **SignalR realtime**.
 - **Search** is client-side: the top bar's query filters the already-cached grid by title,
   body, and checklist text. Instant, and no server round-trips while typing.
+- **What is typed is never only on screen.** The editor saves a second after the last keystroke
+  (`features/notes/draftSaver.ts`, one per open note, one request at a time) instead of only when it
+  closes. Text a save couldn't deliver stays, in `unsavedNotes.ts`, a store outside React that
+  outlives the dialog: `SaveError` tells an unreachable server (tried again every 10 s and when the
+  browser is back online) from a refusal (shown with its reason, for the user to change). A note
+  whose create failed is kept the same way and goes out under the id it already has, so it is made
+  once. While anything is unsaved, `UnsavedBanner` says so and leaving the page asks first. It is
+  the user's own unsent input, not server data, hence not in TanStack Query. It lives as long as
+  the tab does; working offline for longer is the Android app's job.
 - **Notes:** masonry grid via CSS columns (`NotesGrid`), a collapsed "take a note" composer
   that expands inline (`NoteComposer`), a modal editor (`NoteEditorModal`) with a **Markdown**
   body (custom renderer + formatting toolbar), checklist editing, color picker, share dialog,
@@ -827,7 +861,10 @@ doesn't justify Hilt). Repositories are app-scoped so their `StateFlow`s survive
 configuration changes; screens reach them via `context.appContainer`.
 
 **Server address.** Unlike the web app (same-origin by construction), the phone asks for the
-server URL on the sign-in screen and remembers it — one app, any self-hosted instance.
+server URL on the sign-in screen and remembers it — one app, any self-hosted instance. An address
+typed without `https://` or `http://` is looked for over https first (`data/ServerAddress.kt`, with
+an anonymous `GET /api/meta`); a server that only answers over http is used only after a dialog
+that says the password would travel in plain text. A typed `http://` is taken at its word.
 
 **Auth.** Same JWT model, adapted to native: the access token lives in memory only; the
 refresh token is still the server's httpOnly cookie, held by a **persistent OkHttp cookie
@@ -862,9 +899,12 @@ unresolved one is retried, so a bootstrap that ran with no connectivity still co
 
 **Offline-first sync** (`data/offline/`):
 - **`LocalStore`** — the offline cache and outbox as **two JSON files** under
-  `filesDir/offline/`, written atomically (temp file + rename). Deliberately **not Room**:
+  `filesDir/offline/`, written atomically (temp file, flushed to disk, + rename). A file that can't
+  be read is never taken for an empty one, which the next save would write over it: it is set aside
+  as `….unreadable-<time>`, every queued change in it that can be read is kept, the raw queue is
+  copied to Documents/keepIT, and the notes screen says so. Deliberately **not Room**:
   the whole dataset already lives in memory as `StateFlow<List<NoteDto>>` and is
-  personal-note-scale, so indexed queries buy nothing; the five-method surface can be swapped
+  personal-note-scale, so indexed queries buy nothing; the small surface can be swapped
   for a database later without touching callers.
 - **`Outbox` / `PendingOp`** — every mutation (create / update / set-state / set-lists /
   set-reminder / clear-reminder / delete / attach-media / delete-media / empty-trash, and the
@@ -896,7 +936,12 @@ unresolved one is retried, so a bootstrap that ran with no connectivity still co
   as long as the server's `Retry-After` says (1 s–10 min, 30 s when it doesn't say) and then
   retries by itself, with no request in between, not even from the widget; any other
   4xx is permanent — the op is dropped **with a user-facing message** (e.g. the note was
-  deleted on another device).
+  deleted on another device) — but only when keepIT said it. A reverse proxy whose server is down
+  for an update answers 404 or 403 too, and believing that emptied the whole queue. So the engine
+  asks `/api/meta` first: no keepIT there is an outage, and otherwise the op is sent once more and
+  dropped only if refused again. An op that gets a 5xx on three runs in a row while `/api/meta`
+  works is a `SyncProblem.StuckChange`: everything behind it waits, so the strip offers **Skip it**,
+  which saves the note's text or image to the phone and goes on. Nothing is skipped by itself.
 - **A pass costs only what it needs** (`SyncGate`), because every request counts against the
   server's rate limit. The server pushes `Changed` to all of a user's devices, the one that
   made the change included, so every edit used to cost two full passes: its own, then the
@@ -1474,7 +1519,8 @@ original rules all hold:
   removes, and a non-collaborator gets the same 404 as a nonexistent note. A 400×400 thumbnail is
   generated on upload for the grid.
 - **Lifecycle** — hard-deleting a note purges its folder; `MediaOrphanSweepService` runs daily as
-  the safety net for bytes written before a row that never landed.
+  the safety net for bytes written before a row that never landed. It leaves alone anything changed
+  in the last 24 hours: an upload writes its files before its row, and a sweep in between took them.
 
 Endpoints (all under the note): `POST /api/notes/{id}/media` (multipart, one file per request),
 `GET /api/notes/{id}/media/{mediaId}?size=thumb|full`, `DELETE /api/notes/{id}/media/{mediaId}`.
@@ -1503,8 +1549,11 @@ pulling it from Docker Hub needs none. When the key expires, every Release build
 renewed and the secret replaced.
 
 **Limits:** 10 MB per image, 100 megapixels per image and 10 images per note, all configurable
-under `App:Media`. There is no per-user quota — registration is gated, and `ByteSize` is stored so
-a quota is later a `SUM` rather than a migration. Over-sized uploads are answered by a resource
+under `App:Media`. Together, an account's attachments may take 5 GiB (`MaxBytesPerUser`, a `SUM` over
+`ByteSize` for the notes it owns), and an upload must leave 512 MiB free on the disk
+(`MinFreeDiskBytes`), since a full disk stops the database too; `0` turns either off
+(`Service/MediaQuota.cs`). Uploads and imports are both held to it: an upload gets a 413 with the
+reason as text, an import leaves out what doesn't fit and says so. Over-sized uploads are answered by a resource
 filter that runs *before* model binding, because the framework's own guard surfaces as a generic
 400 and clients map 413 specifically to "image too large".
 

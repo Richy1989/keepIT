@@ -26,7 +26,10 @@ and the **Android app** (`app/`). They talk only over HTTP + WebSocket — never
 - **Never hand-write TypeScript that mirrors C# DTOs.** Change a DTO → `npm run generate:api` → fix the TypeScript errors (they are the complete list of call sites). Drift is a bug.
 - **Server data lives in TanStack Query** (web) — never a global store (no Redux/Zustand/context for fetched data).
 - **Frontend and backend are separate deployables** over HTTP + WebSocket. Never host React inside ASP.NET Core.
-- **Note edits are optimistic** — instant UI, rollback on error.
+- **Note edits are optimistic** — instant UI, rollback on error. What was *typed* is never rolled back:
+  text the server hasn't taken stays in the editor and in `features/notes/unsavedNotes.ts`, with the reason.
+- **The security headers of both nginx configs are one file**, `web/security-headers.conf`. The CSP allows the
+  inline script of `web/index.html` by hash: change the script, and `csp.test.ts` names the new hash.
 - **Refresh token stays in the httpOnly cookie.** Never put any token in localStorage.
 - **Note access is "own OR shared", never a bare `OwnerId == me`.** Resolve every note endpoint's access through `NoteAccessService` (`Notes/NoteAccessService.cs`): read needs ownership or any share; content writes need ownership or an **Editor** share; hard-delete is owner-only. Pin/archive/trash and list membership are **per-user** — write the caller's `NoteUserState` / `NoteList` row, not the shared note.
 - **Never build an outbound link from the request.** `Origin`, `Host` and forwarded headers are whatever the sender chooses. A link that reaches a user's inbox (password reset today, invites to non-users later) is built only from `App:PublicBaseUrl` (`Infrastructure/PublicBaseUrl.cs`); without it, don't send the email.
@@ -68,7 +71,7 @@ the Android app generally should too. Key design points:
   16 kHz. Recording reuses the image attach path end to end (stage → `PendingOp.AttachMedia` →
   upload), which is why it works offline and in standalone mode without new machinery.
 - **The server may be older than the app.** F-Droid updates the app by itself, and operators update their servers by hand. A feature that needs a server newer than 1.0 reads the server's version from `/api/meta` and stays hidden on an older one, saying the server needs updating. `data/ServerFeatures.kt` holds that check (note backgrounds were the first to need it): add the feature's first version there, hide the feature until `ServerVersions.atLeast` says yes, and shape queued ops for the server they reach (`forServer`), since an op made offline or in standalone mode may replay to an older one. Never detect a missing feature by catching a 404: a 404 from a bug would then blame the server.
-- **DTOs are hand-synced.** `data/Dtos.kt` mirrors the C# DTOs (the source of truth). Change a C# DTO → update `Dtos.kt` to match. There is no codegen step here, so this is the one place drift can creep in — keep field names and nullability exactly aligned. The same goes for size limits: `data/NoteLimits.kt` mirrors the server's `Data/NoteLimits.cs`, and the app holds notes to it before queueing (a note the server refuses is one the outbox can only drop).
+- **DTOs are hand-synced.** `data/Dtos.kt` mirrors the C# DTOs (the source of truth). Change a C# DTO → update `Dtos.kt` to match. There is no codegen step here, so keep field names and nullability exactly aligned; `DtoParityTest` compares them with the web's generated `schema.d.ts` and names what differs. The same goes for size limits: `data/NoteLimits.kt` mirrors the server's `Data/NoteLimits.cs`, and the app holds notes to it before queueing (a note the server refuses is one the outbox can only drop).
 - **Session** (`SessionRepository` + `ApiClient`): access token in memory, refresh cookie persisted in app-private `SharedPreferences` via `PersistentCookieJar` (the mobile analogue of the web httpOnly cookie), silent refresh on 401. Base server URL is user-entered at login.
 - **Realtime** (`RealtimeClient`): SignalR against `RealTimeHub`; on `Changed` it triggers a sync/refetch, same contract as the web client.
 - **Reminders** are native: `AlarmManager` (`notifications/ReminderScheduler`, `ReminderAlarmReceiver`) so they fire offline / app-closed, re-armed after reboot by `BootReceiver`. `ServerNotificationsWatcher` surfaces the server inbox as tray notifications.
@@ -89,7 +92,8 @@ layers guard it, cheapest first:
    ordering, the widget's snapshot projection + prefs codec, the note colour palette, the theme
    tokens (AA contrast, and parity with the web's `index.css`), the About page's text (parity with
    the web's `about.json`) and credits (against the libraries the app ships, `AboutCreditsTest`),
-   and the export archive's format (`ArchiveTest`).
+   the DTOs (parity with the web's generated schema, `DtoParityTest`), the files behind the cache and
+   outbox (`LocalStoreTest`), and the export archive's format (`ArchiveTest`).
    `./gradlew.bat :app:testMinifiedUnitTest` (that is the only unit-test task: `testBuildType` scopes
    the test components to the `minified` variant).
 2. **`verifyReleaseKeepRules`** — after R8 runs, reads its own `usage.txt` and fails if anything in

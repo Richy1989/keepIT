@@ -121,6 +121,8 @@ docker build -f deploy/Dockerfile --secret id=sixlabors_license,src=keepIT/keepI
 | `App__DataRoot` | `./App_Data` | Folder for the database, security keys and media. |
 | `App__ForwardedProxyHops` | `1` | Reverse-proxy hops in front of the app: `2` with another proxy (e.g. Traefik) in front. |
 | `App__Media__MaxImagePixels` | `100000000` | Largest image a note takes, in pixels. Lower it on a server with little memory. |
+| `App__Media__MaxBytesPerUser` | `5368709120` | Space for one account's images and voice notes, in bytes (5 GiB). `0`: no limit. |
+| `App__Media__MinFreeDiskBytes` | `536870912` | Uploads must leave this many bytes free on the disk (512 MiB). `0`: off. |
 | `App__PublicBaseUrl` | *(none)* | The address users open keepIT at, e.g. `https://notes.example.com`. Needed for reset emails; public links use it too. |
 | `App__WelcomeNote` | `true` | Whether a new account starts with a welcome note. |
 | `Email__SmtpHost` | *(none)* | SMTP server for password-reset emails (needs `App__PublicBaseUrl`). Without it, reset links go to the server log. |

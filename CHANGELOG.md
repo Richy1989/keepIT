@@ -5,8 +5,63 @@ app. Earlier versions are on the [releases page](https://github.com/Richy1989/ke
 
 ## Unreleased
 
+### ✨ New Features
+
+- Text edits merge — two people (or two devices) editing the same note's text at the same time both
+  keep their lines, also when one of them was offline. Lines both changed are kept in both versions,
+  one below the other. Web and Android; both need the updated server.
+- Undo for a discarded note — clicking away from a new note on the web still discards it, and now
+  offers it back.
+
+### 🔧 Improvements
+
+- The web editor saves while you type instead of when it closes, and an open note shows what others
+  change in it. Android's open notes show others' text too.
+- What you type on the web is kept when the server can't be reached: a line says it isn't saved yet,
+  it is sent as soon as the server is back, and closing the page asks first.
+- Notes with many images, lists and checklist items load much faster from the server.
+- A server address typed without `https://` is looked for over https first, and the app asks before
+  connecting to a server that has no encryption. Android.
+- When the server fails on the same change every time, the app says which one and offers to skip it,
+  saving its text or image to the phone, instead of holding up everything behind it. Android.
+
+### 🔒 Security
+
+- A wrong password given to change the password, delete the account or change two-factor sign-in now
+  counts toward the lockout, like one at sign-in.
+- Changing or resetting the password ends the other devices' sessions at once, not after up to 15
+  minutes, and turning on two-factor sign-in signs the other devices out.
+- How long sign-in and "forgot password" take no longer tells whether an address has an account.
+- Profile pictures lose their metadata (a phone photo's location among it), as note images already
+  did. Those already stored are cleaned once the updated server starts.
+- An IPv6 network counts as one caller for the rate limits, which a new address per request used to
+  get around.
+- The web app allows only its own inline script, by its hash, instead of any inline script.
+
+### 🐛 Fixes
+
+- A reverse proxy answering 404 or 403 while keepIT was down made the app throw away changes that
+  were waiting to sync — it now checks that the answer came from keepIT. Android.
+- The app took a damaged file of unsynced changes for an empty one and wrote over it — it is now set
+  aside, what can be read is kept, and a copy goes to Documents/keepIT. Android.
+- An upload could lose its image to the daily clean-up when both ran at the same moment — fixed.
+- One reminder that couldn't be delivered stopped all others from being saved — fixed.
+- A damaged image was answered with a server error — it is now refused as unreadable.
+- Transparent images turned black — they now get a white background.
+- Text with a NUL character failed on PostgreSQL — the character is dropped.
+- An import could be made to use far more memory than its size suggests — it is now held to limits.
+- Attaching an image on the web failed over plain http — fixed.
+
 ### 📦 Deployment & Docs
 
+- New limits for images and voice notes: 5 GiB per account (`App__Media__MaxBytesPerUser`) and
+  512 MiB kept free on the disk (`App__Media__MinFreeDiskBytes`); `0` turns either off. With Docker
+  Compose they are `MEDIA_MAX_BYTES_PER_USER` and `MEDIA_MIN_FREE_DISK_BYTES`. Nothing already
+  stored is removed.
+- The HSTS header no longer covers subdomains. If you counted on that, set it in your own proxy.
+- If you copied `web/nginx.conf` or `deploy/nginx.conf` for a proxy of your own: the security headers
+  moved to `web/security-headers.conf`, which both include.
+- The release workflow uses third-party actions pinned to exact commits.
 - Updated the Android and web screenshots for the Forest Counter icon and the current app.
   The README cover now fits both screens on desktop and mobile.
 

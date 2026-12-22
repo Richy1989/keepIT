@@ -175,6 +175,16 @@ image costs memory by its pixel count, not its file size: a 1 MB file can hold h
 megapixels. 100 megapixels is above any phone photo that fits in 10 MB. On a server with little
 memory you can lower it with `App__Media__MaxImagePixels` (the default is `100000000`).
 
+### "There is no storage space left for this attachment"
+
+Images and voice notes have two limits, so that one account, or a full disk, can't stop keepIT for
+everyone: an account may use 5 GiB (`App__Media__MaxBytesPerUser`), and an upload is refused when it
+would leave less than 512 MiB free on the disk (`App__Media__MinFreeDiskBytes`). Both are in bytes
+and `0` turns them off; with Docker Compose set `MEDIA_MAX_BYTES_PER_USER` and
+`MEDIA_MIN_FREE_DISK_BYTES` in `.env`. An attachment counts for the owner of the note. Nothing
+already stored is ever removed, also when an account is over the limit. To make room, delete
+attachments, or delete notes for good: a note in the trash still counts.
+
 ### iPhone photos are refused (HEIC)
 
 keepIT doesn't support HEIC yet. On the iPhone, set **Settings → Camera → Formats → Most
