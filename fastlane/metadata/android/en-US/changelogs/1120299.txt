@@ -1,0 +1,1 @@
+Tapping a checklist item now puts the cursor at the end of its text, so you can add to it right away. Tap again to place the cursor where you want it.
