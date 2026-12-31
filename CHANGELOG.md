@@ -10,6 +10,11 @@ app. Earlier versions are on the [releases page](https://github.com/Richy1989/ke
 - Tapping a checklist item in the Android app left the cursor in the middle of its text — it now goes
   to the end, ready to add to it, and a second tap places it where you tap.
 
+### 📦 Deployment & Docs
+
+- Library update: ws 7.5.16 in the web app's packages, for four security advisories. Browsers use
+  their own WebSocket rather than this library.
+
 ## 1.12.1
 
 ### 📦 Deployment & Docs
