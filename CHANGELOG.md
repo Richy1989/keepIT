@@ -3,6 +3,13 @@
 What changed in each keepIT release, for people running the server and for users of the Android
 app. Earlier versions are on the [releases page](https://github.com/Richy1989/keepIT/releases).
 
+## Unreleased
+
+### 🐛 Fixes
+
+- Tapping a checklist item in the Android app left the cursor in the middle of its text — it now goes
+  to the end, ready to add to it, and a second tap places it where you tap.
+
 ## 1.12.1
 
 ### 📦 Deployment & Docs

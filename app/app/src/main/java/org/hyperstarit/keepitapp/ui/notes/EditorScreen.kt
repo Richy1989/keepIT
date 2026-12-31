@@ -15,6 +15,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -100,6 +102,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -1363,6 +1366,24 @@ fun EditorScreen(
                                             // with its caret already placed for the focus to come.
                                             if (left && item.value.selection != TextRange.Zero) {
                                                 item.value = item.value.copy(selection = TextRange.Zero)
+                                            }
+                                        }
+                                        // The tap that enters a row puts the caret behind its text,
+                                        // ready to extend it, wherever the finger landed. The field
+                                        // places its own caret in the Main pass, so this waits for
+                                        // Final. A tap in the row being edited still aims the caret,
+                                        // and a word selected by a long press stays selected.
+                                        .pointerInput(item.localId, canEdit) {
+                                            if (!canEdit) return@pointerInput
+                                            awaitEachGesture {
+                                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                                val wasFocused = item.isFocused
+                                                do {
+                                                    val event = awaitPointerEvent(PointerEventPass.Final)
+                                                } while (event.changes.any { it.pressed })
+                                                if (!wasFocused && item.isFocused && item.value.selection.collapsed) {
+                                                    item.value = item.value.copy(selection = TextRange(item.text.length))
+                                                }
                                             }
                                         }
                                         .onPreviewKeyEvent { event ->
